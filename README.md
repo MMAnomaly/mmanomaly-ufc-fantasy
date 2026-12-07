@@ -198,6 +198,71 @@ node scripts/push-afr.mjs --pool-plan data/pool-fix-plan.json
 - `kind: "cards"` — `data` is `{ "fightersByClass", "upcomingCard" }` in the shapes of `data/fighters_by_class.json` and `upcoming_card.json`, plus optional removal arrays `released`, `cut`, `retired`, `inactive`, and `left_ufc` (`left_ufc` is an alias of `inactive`). The fighter and `UfcCard` / `next_bout` upsert lives in `src/lib/afr-pool.ts` and is what `prisma/seed.ts` calls too. It writes fighters and upcoming-card rows only. It does not modify users, leagues, memberships, roster slots, draft picks, events, or scores. A fighter who is missing from the file keeps their current `active` flag and stays in the database. A fighter listed in `fightersByClass` is upserted `active: true` unless this same payload also removes them. Every fighter on the upcoming card (top-level `bouts`, then each `next_events[].bouts`) is added in that bout's division or reactivated. Title notes such as `(title)`, `(interim title)`, and `(BMF title)` are ignored. A catchweight or unknown class is skipped and returned in `unclassifiedFromCards`. An already-active unrostered fighter moves to the upcoming division when it differs from the division already stored (the pool lists the most recent competed class unless the upcoming bout is a new class). Rostered fighters are not moved. A fighter who is also on this import's removal lists is not added or reactivated. The response returns `fightersUpserted`, `fightersDeactivated`, `rosteredFightersRetained`, `unmatchedReleases`, `skippedClasses`, `addedFromCards`, `reactivatedFromCards`, `unclassifiedFromCards`, `activePoolByClass`, and the card counts. `activePoolByClass` is the number of active fighters in each `class_key` after the import (every draft division is present, plus any other class key still active). Use it to confirm each division stays at or above 30; heavyweight may run thinner, and the seeded women's bantamweight list is under 30 on purpose. A card payload with no dated events leaves existing `UfcCard` rows unchanged. The first mapped bout in that file order wins when the same fighter is booked twice.
 - `kind: "pool"` — `data` is a pool cleanup plan (`data/pool-fix-plan.json`). `"dryRun": true` returns the diff and writes nothing. A real run merges duplicate fighters (repointing roster slots, draft picks, fantasy scores, fight stat lines, and fight-corner ids onto the kept row, then deleting the removed row), reactivates, adds, changes class, and stores aliases. It refuses to write if any team's season point total would change. Norma Dumont is marked inactive when the plan's verdict is `confirmed_released`, and her roster slot and scores stay. Names in `notInUfc` and `unverifiedDoNotAddAutomatically`, plus Saygid Izagakhmaev, Farid Basharat, and Julian Erosa, are not added or reactivated. Running the same plan again is a no-op.
 
+### Fighter suggestions
+
+League members suggest a missing fighter from the Pool tab. A suggestion is not draftable. The Active Fighter Repository still adds verified fighters through `fighters_by_class.json`, and the cards import upserts them. Resolving a suggestion as `ADDED` records the corrected name and, when that name already matches a pool fighter, stores that fighter id. It does not insert a fighter and does not change scores.
+
+`GET /api/admin/suggestions` and `POST /api/admin/suggestions` use the same `Authorization: Bearer <ADMIN_IMPORT_SECRET>` check as the import route. A missing secret is 503. A bad token is 401.
+
+`GET` defaults to pending rows. `?status=ADDED` or `?status=REJECTED` returns those instead.
+
+```json
+{
+  "ok": true,
+  "status": "PENDING",
+  "suggestions": [
+    {
+      "id": "cm...",
+      "leagueId": "cm...",
+      "leagueName": "Season 5",
+      "submittedBy": { "id": "cm...", "displayName": "Olin", "email": "olin@example.com" },
+      "rawName": "Some Fighter",
+      "rawClass": "mens_lightweight",
+      "note": "https://www.tapology.com/fightcenter/fighters/some-fighter",
+      "status": "PENDING",
+      "resolvedName": null,
+      "resolvedClassKey": null,
+      "resolvedFighterId": null,
+      "reviewerNote": null,
+      "createdAt": "2026-12-07T21:00:00.000Z",
+      "updatedAt": "2026-12-07T21:00:00.000Z"
+    }
+  ]
+}
+```
+
+`rawClass` is a draft class key or null. `note` is free text or a link.
+
+`POST` body:
+
+```json
+{
+  "resolutions": [
+    {
+      "id": "cm...",
+      "status": "ADDED",
+      "resolvedName": "Some Fighter",
+      "resolvedClass": "mens_lightweight",
+      "reviewerNote": "Signed on DWCS"
+    },
+    {
+      "id": "cm...",
+      "status": "REJECTED",
+      "reviewerNote": "Not on the UFC roster"
+    }
+  ]
+}
+```
+
+`resolvedClass` may be a class key (`mens_lightweight`) or a label (`Lightweight`). `REJECTED` accepts `reviewerNote` or `reason`. The response is `{ "ok": true, "results": [{ "id", "action": "resolved" | "relinked" | "skip" | "error", "status", "resolvedFighterId", "detail" }] }`. Posting `ADDED` again refreshes the fighter link after the cards import. A finished suggestion is not flipped to the other status.
+
+```bash
+node scripts/push-afr.mjs --suggestions-out pending.json
+node scripts/push-afr.mjs --suggestions-in resolutions.json
+```
+
+`--suggestions-out` writes the GET body to that file. `--suggestions-in` posts a `{ resolutions }` object, or a bare array of resolutions. The script prints status codes and response bodies and does not print the secret.
+
 ### Removal signal
 
 Send a removal signal when a fighter is cut, released, retired, or otherwise no longer active in the UFC. Leaving them out of `fighters_by_class.json` does not remove them from the draft pool. A later cards import that includes the fighter and omits the signal marks them active again, so keep sending the signal for as long as they should stay out, or include them again only when they are back.

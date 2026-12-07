@@ -77,7 +77,14 @@ describe("league delete authorization", () => {
 
 describe("league scoped deletion", () => {
   it("deletes that league's rows and leaves global data and other leagues", () => {
-    assert.deepEqual(LEAGUE_SCOPED_DELETE_ORDER, ["RosterSlot", "DraftPick", "Invite", "Membership", "League"]);
+    assert.deepEqual(LEAGUE_SCOPED_DELETE_ORDER, [
+      "RosterSlot",
+      "DraftPick",
+      "Invite",
+      "Membership",
+      "FighterSuggestion",
+      "League",
+    ]);
     const next = deleteLeagueScoped(snapshot, "league-a");
     assert.deepEqual(next.leagues.map((row) => row.id), ["league-b"]);
     assert.deepEqual(next.memberships.map((row) => row.id), ["mem-b1"]);

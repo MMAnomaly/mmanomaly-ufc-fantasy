@@ -7,6 +7,8 @@
  *   node scripts/push-afr.mjs --cards <folder>
  *   node scripts/push-afr.mjs --cards <folder> --results <file>...
  *   node scripts/push-afr.mjs --pool-plan <file> [--dry-run]
+ *   node scripts/push-afr.mjs --suggestions-out <file>
+ *   node scripts/push-afr.mjs --suggestions-in <file>
  *
  * The cards folder must contain fighters_by_class.json and upcoming_card.json.
  * Optional released.json, cut.json, retired.json, inactive.json, and
@@ -19,7 +21,7 @@
  * Prints response bodies and never prints the secret.
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -35,7 +37,9 @@ function usage() {
   node scripts/push-afr.mjs --cards <folder containing fighters_by_class.json and upcoming_card.json>
                          optional released.json, cut.json, retired.json, inactive.json, left_ufc.json
   node scripts/push-afr.mjs --cards <folder> --results <file>...
-  node scripts/push-afr.mjs --pool-plan <file> [--dry-run]`);
+  node scripts/push-afr.mjs --pool-plan <file> [--dry-run]
+  node scripts/push-afr.mjs --suggestions-out <file>
+  node scripts/push-afr.mjs --suggestions-in <file>`);
 }
 
 function parseArgs(argv) {
@@ -55,6 +59,10 @@ function parseArgs(argv) {
   /** @type {string | null} */
   let poolPlan = null;
   let dryRun = false;
+  /** @type {string | null} */
+  let suggestionsOut = null;
+  /** @type {string | null} */
+  let suggestionsIn = null;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -79,17 +87,29 @@ function parseArgs(argv) {
       i += 1;
     } else if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--suggestions-out") {
+      const file = argv[i + 1];
+      if (!file || file.startsWith("--")) fail("--suggestions-out requires a file");
+      if (suggestionsOut) fail("--suggestions-out was given more than once");
+      suggestionsOut = file;
+      i += 1;
+    } else if (arg === "--suggestions-in") {
+      const file = argv[i + 1];
+      if (!file || file.startsWith("--")) fail("--suggestions-in requires a file");
+      if (suggestionsIn) fail("--suggestions-in was given more than once");
+      suggestionsIn = file;
+      i += 1;
     } else {
       fail(`Unknown argument ${arg}`);
     }
   }
 
   if (dryRun && !poolPlan) fail("--dry-run is only valid with --pool-plan");
-  if (!cardsFolder && resultFiles.length === 0 && !poolPlan) {
+  if (!cardsFolder && resultFiles.length === 0 && !poolPlan && !suggestionsOut && !suggestionsIn) {
     usage();
     process.exit(1);
   }
-  return { resultFiles, cardsFolder, poolPlan, dryRun };
+  return { resultFiles, cardsFolder, poolPlan, dryRun, suggestionsOut, suggestionsIn };
 }
 
 function readJson(file) {
@@ -170,8 +190,53 @@ async function postImport(endpoint, secret, kind, data, label, dryRun = false) {
   if (!response.ok) process.exit(1);
 }
 
+async function fetchSuggestions(endpoint, secret, file) {
+  console.log(`GET suggestions ${file}`);
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      headers: { authorization: `Bearer ${secret}` },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    fail(`Request failed for ${file}: ${message}`);
+  }
+  const text = await response.text();
+  console.log(`HTTP ${response.status}`);
+  if (!response.ok) {
+    console.log(text);
+    process.exit(1);
+  }
+  writeFileSync(file, text.endsWith("\n") ? text : `${text}\n`);
+  console.log(`Wrote ${file}`);
+}
+
+async function postSuggestions(endpoint, secret, file) {
+  const raw = readJson(file);
+  const body = Array.isArray(raw) ? { resolutions: raw } : raw;
+  console.log(`POST suggestions ${file}`);
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    fail(`Request failed for ${file}: ${message}`);
+  }
+  const text = await response.text();
+  console.log(`HTTP ${response.status}`);
+  console.log(text);
+  if (!response.ok) process.exit(1);
+}
+
 async function main() {
-  const { resultFiles, cardsFolder, poolPlan, dryRun } = parseArgs(process.argv.slice(2));
+  const { resultFiles, cardsFolder, poolPlan, dryRun, suggestionsOut, suggestionsIn } = parseArgs(process.argv.slice(2));
 
   const appUrl = process.env.APP_URL;
   const secret = process.env.ADMIN_IMPORT_SECRET;
@@ -199,6 +264,16 @@ async function main() {
   }
   if (poolPlan) {
     await postImport(endpoint, secret, "pool", readJson(poolPlan), poolPlan, dryRun);
+  }
+  if (suggestionsOut || suggestionsIn) {
+    let suggestionsEndpoint;
+    try {
+      suggestionsEndpoint = new URL("/api/admin/suggestions", appUrl).toString();
+    } catch {
+      fail("APP_URL must be an absolute URL");
+    }
+    if (suggestionsOut) await fetchSuggestions(suggestionsEndpoint, secret, suggestionsOut);
+    if (suggestionsIn) await postSuggestions(suggestionsEndpoint, secret, suggestionsIn);
   }
 }
 

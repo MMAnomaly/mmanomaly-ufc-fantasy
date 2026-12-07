@@ -1,5 +1,12 @@
 /** Tables removed for one league, in foreign-key order. Global rows are not in this list. */
-export const LEAGUE_SCOPED_DELETE_ORDER = ["RosterSlot", "DraftPick", "Invite", "Membership", "League"] as const;
+export const LEAGUE_SCOPED_DELETE_ORDER = [
+  "RosterSlot",
+  "DraftPick",
+  "Invite",
+  "Membership",
+  "FighterSuggestion",
+  "League",
+] as const;
 
 export function authorizeLeagueDelete(args: {
   userId: string | null;
