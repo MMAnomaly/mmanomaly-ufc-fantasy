@@ -18,9 +18,10 @@ model User {
   displayName  String
   createdAt    DateTime @default(now())
 
-  leaguesCreated League[]      @relation("LeagueCommissioner")
+  leaguesCreated League[]             @relation("LeagueCommissioner")
   memberships    Membership[]
   invitesCreated Invite[]
+  suggestions    FighterSuggestion[]
 }
 
 model League {
@@ -41,10 +42,11 @@ model League {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  commissioner User         @relation("LeagueCommissioner", fields: [commissionerId], references: [id])
+  commissioner User                 @relation("LeagueCommissioner", fields: [commissionerId], references: [id])
   memberships  Membership[]
   invites      Invite[]
   picks        DraftPick[]
+  suggestions  FighterSuggestion[]
 }
 
 model Membership {
@@ -104,6 +106,7 @@ model Fighter {
   scores      FantasyScore[]
   statLines   FightStatLine[]
   aliases     FighterAlias[]
+  suggestions FighterSuggestion[]
 
   @@index([classKey])
   @@index([name])
@@ -119,6 +122,38 @@ model FighterAlias {
 
   @@unique([fighterId, alias])
   @@index([alias])
+}
+
+/// A player asking for someone who is not in the draft pool yet.
+/// Resolving a row does not insert a Fighter and does not change scores.
+model FighterSuggestion {
+  id                String   @id @default(cuid())
+  leagueId          String
+  submittedById     String
+  rawName           String
+  /// Accent- and case-insensitive name, used to block a second pending suggestion.
+  nameKey           String
+  /// Draft class key, when the player picked one. Null when they left class blank.
+  rawClass          String?
+  /// Free text or a Tapology/UFC.com link.
+  note              String?
+  /// PENDING | ADDED | REJECTED
+  status            String   @default("PENDING")
+  resolvedName      String?
+  resolvedClassKey  String?
+  resolvedFighterId String?
+  reviewerNote      String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  league          League   @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  submittedBy     User     @relation(fields: [submittedById], references: [id])
+  resolvedFighter Fighter? @relation(fields: [resolvedFighterId], references: [id], onDelete: SetNull)
+
+  @@index([leagueId, status])
+  @@index([submittedById])
+  @@index([status])
+  @@index([leagueId, nameKey])
 }
 
 model RosterSlot {
