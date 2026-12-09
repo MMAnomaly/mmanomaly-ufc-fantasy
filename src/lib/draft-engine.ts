@@ -11,6 +11,7 @@ import {
   snakeDraftPosition,
   totalPicks,
 } from "./draft";
+import { viewerTeamBoard } from "./draft-view";
 import { isRosterSlot } from "./slots";
 
 export class DraftError extends Error {
@@ -392,6 +393,20 @@ export async function serializeDraftState(leagueId: string, userId: string) {
           openSlots: myOpen,
         }
       : null,
+    viewer: viewerTeamBoard({
+      userId,
+      onTheClockUserId: clock?.userId ?? null,
+      memberships: league.memberships.map((member) => ({
+        id: member.id,
+        userId: member.userId,
+        teamName: member.teamName,
+        roster: member.roster.map((row) => ({
+          slot: row.slot,
+          fighterName: row.fighter.name,
+          classKey: row.fighter.classKey,
+        })),
+      })),
+    }),
     picks: picks.map((p) => ({
       pickNumber: p.pickNumber,
       slot: p.slot,
