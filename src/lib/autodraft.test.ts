@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  autoPickParts,
   autoPickScore,
   chooseAutoPick,
   commitEvaluatedPick,
@@ -148,14 +149,15 @@ describe("composite auto-pick score", () => {
     });
   }
 
-  it("keeps a ranked fighter with no history ahead of an unranked fighter with no history", () => {
-    const ranked = scored({ id: "ranked", name: "Ranked", rankingJson: rank(8) });
+  it("keeps a ranked fighter with no scored fights ahead of a fighter with no history", () => {
+    const ranked = scored({ id: "ranked", name: "Ranked", rankingJson: rank(8), lastFightDate: null });
     const blank = scored({ id: "blank", name: "Blank", rankingJson: null, lastFightDate: null });
+    assert.equal(autoPickScore(blank, now), 0);
     assert.ok(autoPickScore(ranked, now) > autoPickScore(blank, now));
     assert.ok(compareBestAvailable(ranked, blank, now) < 0);
   });
 
-  it("does not let a high-scoring unranked fighter pass a champion", () => {
+  it("lets fantasy points outweigh a champion who has no scored fights", () => {
     const champion = scored({ id: "champ", name: "Champ", rankingJson: rank("C"), lastFightDate: null });
     const scorer = scored({
       id: "scorer",
@@ -169,7 +171,11 @@ describe("composite auto-pick score", () => {
       opponentRanks: [0],
       nextBoutJson: JSON.stringify({ opponent: "Anyone", confirmed: true }),
     });
-    assert.ok(autoPickScore(champion, now) > autoPickScore(scorer, now));
+    assert.ok(autoPickScore(scorer, now) > autoPickScore(champion, now));
+    const parts = autoPickParts(scorer, now);
+    assert.ok(parts.points >= parts.rank);
+    assert.ok(parts.points >= parts.form);
+    assert.ok(parts.points > parts.upcoming);
   });
 
   it("prefers a recent win over a recent loss at the same rank", () => {
@@ -212,10 +218,22 @@ describe("autopick eligibility", () => {
   });
 
   it("uses flex when the best remaining fighter does not match an open weight class", () => {
+    const heavy = pool.find((row) => row.id === "hw-champ");
+    assert.ok(heavy);
     const choice = chooseAutoPick({
-      fighters: pool,
+      fighters: pool.map((row) =>
+        row.id === "hw-champ"
+          ? {
+              ...heavy,
+              lastFightWon: true,
+              lastFightDate: new Date("2026-11-20T00:00:00.000Z"),
+              fantasyScores: [{ points: 110, date: new Date("2026-11-20T00:00:00.000Z") }],
+            }
+          : row,
+      ),
       takenIds: ["fly-champ"],
       openSlots: ["MEN_FLYWEIGHT", "FLEX_1"],
+      now: new Date("2026-12-09T12:00:00.000Z"),
     });
     assert.deepEqual(choice, { fighterId: "hw-champ", slot: "FLEX_1" });
   });

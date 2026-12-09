@@ -141,18 +141,17 @@ Each live pick stores `League.pickDeadline` (server-authoritative). `pickClockSe
 
 When `now >= pickDeadline` and the league is still `DRAFTING` on that pick, the server autodrafts inside a transaction (`SELECT … FOR UPDATE` on the league row) and advances the snake. The same check runs when any client loads draft state (`GET /api/leagues/:id/draft`, including the room’s ~2s poll) and when `GET` or `POST /api/jobs/draft-tick` runs with `Authorization: Bearer $CRON_SECRET`.
 
-Autopick ranking is a higher-is-better score from data already stored. It does not change fantasy points or standings. Weights live in `src/lib/autodraft.ts`.
+Autopick ranking is a higher-is-better score from data already stored. It does not change fantasy points or standings. Each signal is scaled to 0–1, then multiplied by a weight. The weights sum to 1. They live in `src/lib/autodraft.ts`.
 
-| Signal | Weight |
-| --- | --- |
-| Division rank | Champion 200, then minus 8 per rank step (rank 1 = 192, rank 15 = 80). No rank is 0. |
-| Fantasy points | 0.35 × average `FantasyScore.points` + 0.15 × the most recent fight's points. No scores add 0. |
-| Last result | +10 for a win, −6 for a loss, from the latest stat line or a win/loss word in `lastFightNote`. |
-| Recency | +8 if the last fight was within 90 days, +4 within 180, 0 within a year, otherwise −10. No date is a layoff. |
-| Schedule | 2 × the average of `max(0, 15 − opponent rank)` across recent opponents with a known rank. |
-| Upcoming bout | +5 when `nextBoutJson` names an opponent or event and is not marked unconfirmed. |
+| Signal | Weight | 0–1 scale |
+| --- | --- | --- |
+| Fantasy points | 0.40 | 65% of the average `FantasyScore` plus 35% of the most recent fight, each divided by 120 and capped at 1. No scored fights is 0. This is the largest weight. |
+| Recent form | 0.20 | 60% result (win 1, unknown 0.5, loss 0) and 40% recency (1 within 90 days, 0.66 within 180, 0.33 within a year, else 0). No date and no result is 0. |
+| Division rank | 0.20 | Prior for thin scoring history. Champion is 1. Rank n is `(16−n)/16`. No rank is 0, so rank 15 still beats an unranked fighter. |
+| Schedule | 0.15 | Average of `(15 − opponent rank) / 15` for recent opponents with a known rank. None known is 0. |
+| Upcoming bout | 0.05 | 1 when `nextBoutJson` names an opponent or event and is not marked unconfirmed. |
 
-A fighter with no history stays near 0 and does not pass a ranked fighter who also has no scored fights. Ties break by more recent `lastFightDate`, then name A→Z, then fighter id.
+A fighter with no rank, no scores, no result, and no date scores 0 and does not pass a ranked fighter. Ties break by more recent `lastFightDate`, then name A→Z, then fighter id.
 
 Only `active` fighters who are not already drafted are eligible. The best of those who fit an **open** slot is taken. If that fighter’s weight class is still open, they fill that slot. Flex is used only when the best remaining fighter does not match an open dedicated slot. A manual pick uses the same server check inside the league lock: the fighter row has to be active, the slot has to be open and legal for that fighter (their division or Flex), and the fighter has to be undrafted in this league. The history row is stored with `autoPick` and shown with an **Auto** badge.
 
