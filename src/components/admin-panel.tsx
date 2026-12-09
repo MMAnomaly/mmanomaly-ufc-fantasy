@@ -16,6 +16,7 @@ import {
   updateLeagueSettingsAction,
 } from "@/app/actions/leagues";
 import { forceAutoPickAction } from "@/app/actions/draft";
+import { MAX_TEAMS, MIN_TEAMS } from "@/lib/draft";
 import { Field, GhostButton, PrimaryButton } from "./ui";
 import { InviteLink } from "./invite-link";
 import { DraftOrderEditor } from "./draft-order";
@@ -55,6 +56,7 @@ export function AdminPanel({
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState("");
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
 
   const liveInvites = invites.filter((i) => !i.revoked);
 
@@ -72,7 +74,14 @@ export function AdminPanel({
           }}
         >
           <Field label="Name" name="name" defaultValue={leagueName} required />
-          <Field label="Max teams" name="maxTeams" type="number" min={4} max={12} defaultValue={maxTeams} />
+          <Field
+            label="Max teams"
+            name="maxTeams"
+            type="number"
+            min={MIN_TEAMS}
+            max={MAX_TEAMS}
+            defaultValue={maxTeams}
+          />
           <Field
             label="Pick clock (sec)"
             name="pickClockSeconds"
@@ -140,8 +149,9 @@ export function AdminPanel({
           {status === "SETUP" || status === "PAUSED" ? (
             <form
               action={() => {
-                startTransition(() => {
-                  void startDraftAction(leagueId);
+                startTransition(async () => {
+                  const result = await startDraftAction(leagueId);
+                  setDraftError(result?.error ?? null);
                 });
               }}
             >
@@ -151,8 +161,9 @@ export function AdminPanel({
           {status === "PAUSED" ? (
             <form
               action={() => {
-                startTransition(() => {
-                  void resumeDraftAction(leagueId);
+                startTransition(async () => {
+                  const result = await resumeDraftAction(leagueId);
+                  setDraftError(result?.error ?? null);
                 });
               }}
             >
@@ -163,8 +174,9 @@ export function AdminPanel({
             <>
               <form
                 action={() => {
-                  startTransition(() => {
-                    void pauseDraftAction(leagueId);
+                  startTransition(async () => {
+                    const result = await pauseDraftAction(leagueId);
+                    setDraftError(result?.error ?? null);
                   });
                 }}
               >
@@ -172,8 +184,9 @@ export function AdminPanel({
               </form>
               <form
                 action={() => {
-                  startTransition(() => {
-                    void forceAutoPickAction(leagueId);
+                  startTransition(async () => {
+                    const result = await forceAutoPickAction(leagueId);
+                    setDraftError(result?.error ?? null);
                   });
                 }}
               >
@@ -182,6 +195,7 @@ export function AdminPanel({
             </>
           ) : null}
         </div>
+        {draftError ? <p className="mt-3 text-sm text-blood">{draftError}</p> : null}
       </section>
 
       <section className="rounded-md border border-line bg-panel p-5">

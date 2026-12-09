@@ -1,11 +1,15 @@
 import { ALL_SLOTS, fighterFitsSlot, ROSTER_SIZE, type RosterSlotKey } from "./slots";
 
-export const MIN_TEAMS = 4;
+export const MIN_TEAMS = 2;
 export const MAX_TEAMS = 12;
 export const DEFAULT_TEAMS = 8;
 /** Default on-the-clock window. Leagues may override between 15 and 300 seconds. */
 export const DEFAULT_PICK_CLOCK = 120;
 export const MIN_START_TEAMS = 2;
+
+export function leagueSizeMessage(): string {
+  return `League size must be ${MIN_TEAMS}–${MAX_TEAMS}.`;
+}
 
 /** True when the server clock has reached the stored deadline (client clocks are display-only). */
 export function isPickExpired(deadline: Date | null | undefined, now: Date): boolean {

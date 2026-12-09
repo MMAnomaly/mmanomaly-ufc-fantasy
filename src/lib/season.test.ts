@@ -155,5 +155,12 @@ describe("season status and winner", () => {
       seasonPodium([{ teamName: "Only", total: 4 }]).map((spot) => spot.place),
       [1],
     );
+    assert.deepEqual(
+      seasonPodium([
+        { teamName: "Second", total: 10 },
+        { teamName: "First", total: 20 },
+      ]).map((spot) => `${spot.place}:${spot.row.teamName}`),
+      ["1:First", "2:Second"],
+    );
   });
 });
