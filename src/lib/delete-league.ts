@@ -3,6 +3,7 @@ export const LEAGUE_SCOPED_DELETE_ORDER = [
   "RosterSlot",
   "DraftPick",
   "Invite",
+  "DraftReportCard",
   "Membership",
   "FighterSuggestion",
   "League",

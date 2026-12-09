@@ -48,6 +48,7 @@ model League {
   invites      Invite[]
   picks        DraftPick[]
   suggestions  FighterSuggestion[]
+  reportCards  DraftReportCard[]
 }
 
 model Membership {
@@ -60,13 +61,33 @@ model Membership {
   draftPosition Int      @default(0)
   createdAt     DateTime @default(now())
 
-  league  League       @relation(fields: [leagueId], references: [id], onDelete: Cascade)
-  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  roster  RosterSlot[]
-  picks   DraftPick[]
+  league      League            @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roster      RosterSlot[]
+  picks       DraftPick[]
+  reportCard  DraftReportCard?
 
   @@unique([leagueId, userId])
   @@index([leagueId, draftPosition])
+}
+
+/// One post-draft grade per team. Written when the draft finishes, or on demand for a draft that already ended.
+model DraftReportCard {
+  id           String    @id @default(cuid())
+  leagueId     String
+  membershipId String    @unique
+  grade        String
+  /// Serialized draft-grade copy. Stable for this league and team.
+  bodyJson     String
+  emailedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  league     League     @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@unique([leagueId, membershipId])
+  @@index([leagueId, emailedAt])
 }
 
 model Invite {

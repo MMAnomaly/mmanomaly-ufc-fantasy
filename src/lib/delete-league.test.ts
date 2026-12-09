@@ -81,6 +81,7 @@ describe("league scoped deletion", () => {
       "RosterSlot",
       "DraftPick",
       "Invite",
+      "DraftReportCard",
       "Membership",
       "FighterSuggestion",
       "League",

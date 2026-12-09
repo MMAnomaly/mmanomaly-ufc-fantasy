@@ -19,6 +19,7 @@ import {
   snakeDraftPosition,
   totalPicks,
 } from "./draft";
+import { publishDraftReportIfComplete } from "./draft-report-store";
 import { isRosterSlot } from "./slots";
 
 export class DraftError extends Error {
@@ -255,6 +256,7 @@ async function applyPick(args: {
     if (isUniqueConflict(err)) throw new DraftError("Pick already processed.");
     throw err;
   }
+  await publishDraftReportIfComplete(args.leagueId);
 }
 
 export async function makeManualPick(args: {
@@ -365,6 +367,7 @@ export async function maybeAutoPick(leagueId: string) {
       throw err;
     }
     if (outcome !== "picked") return;
+    await publishDraftReportIfComplete(leagueId);
   }
 }
 
