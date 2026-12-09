@@ -23,6 +23,12 @@ export async function forceAutoPickAction(leagueId: string) {
   const league = await prisma.league.findUnique({ where: { id: leagueId } });
   if (!league || league.commissionerId !== user.id) return { error: "Commissioner only." };
   if (league.status !== "DRAFTING") return { error: "Draft is not live." };
-  await forceCurrentPick(leagueId, league.currentPickIndex);
+  try {
+    await forceCurrentPick(leagueId, league.currentPickIndex);
+  } catch (err) {
+    const message = err instanceof DraftError ? err.message : "Could not auto-pick.";
+    return { error: message };
+  }
   revalidatePath(`/leagues/${leagueId}/draft`);
+  return {};
 }

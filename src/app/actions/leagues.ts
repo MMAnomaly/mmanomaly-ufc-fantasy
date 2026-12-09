@@ -9,6 +9,7 @@ import {
   deadlineFrom,
   DEFAULT_PICK_CLOCK,
   DEFAULT_TEAMS,
+  leagueSizeMessage,
   MAX_TEAMS,
   MIN_START_TEAMS,
   MIN_TEAMS,
@@ -22,7 +23,12 @@ import { disambiguateTeamName, isTeamNameConflict, isTeamNameTaken, TEAM_NAME_TA
 
 const createSchema = z.object({
   name: z.string().min(3).max(60),
-  maxTeams: z.coerce.number().int().min(MIN_TEAMS).max(MAX_TEAMS).default(DEFAULT_TEAMS),
+  maxTeams: z.coerce
+    .number()
+    .int()
+    .min(MIN_TEAMS, leagueSizeMessage())
+    .max(MAX_TEAMS, leagueSizeMessage())
+    .default(DEFAULT_TEAMS),
   pickClockSeconds: z.coerce.number().int().min(15).max(300).default(DEFAULT_PICK_CLOCK),
   teamName: z.string().min(2).max(40),
   seasonStart: z.string().trim().min(1),
@@ -189,7 +195,7 @@ export async function updateLeagueSettingsAction(leagueId: string, formData: For
   const maxTeams = Number(formData.get("maxTeams") ?? league.maxTeams);
   if (name.length < 3) return { error: "League name is too short." };
   if (pickClockSeconds < 15 || pickClockSeconds > 300) return { error: "Pick clock must be 15–300 seconds." };
-  if (maxTeams < MIN_TEAMS || maxTeams > MAX_TEAMS) return { error: "League size must be 4–12." };
+  if (maxTeams < MIN_TEAMS || maxTeams > MAX_TEAMS) return { error: leagueSizeMessage() };
   if (maxTeams < league.memberships.length) {
     return { error: "Max teams cannot be below current membership." };
   }

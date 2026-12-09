@@ -14,7 +14,7 @@ export function CreateLeagueForm() {
       <Field label="League name" name="name" required placeholder="Fight Week Invitational" />
       <Field label="Your team name" name="teamName" required placeholder="House Account" />
       <Field
-        label="Max teams (4–12)"
+        label={`Max teams (${MIN_TEAMS}–${MAX_TEAMS})`}
         name="maxTeams"
         type="number"
         min={MIN_TEAMS}
