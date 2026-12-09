@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  autoPickScore,
   chooseAutoPick,
   commitEvaluatedPick,
+  compareBestAvailable,
   manualPickTurn,
   prepareAutoPick,
   type DraftSnapshot,
@@ -131,6 +133,71 @@ describe("best available ranking", () => {
       openSlots: ["FLEX_1"],
     });
     assert.equal(byName?.fighterId, "a");
+  });
+});
+
+describe("composite auto-pick score", () => {
+  const now = new Date("2026-12-09T12:00:00.000Z");
+  const recent = new Date("2026-11-01T12:00:00.000Z");
+
+  function scored(partial: Partial<PickFighter> & Pick<PickFighter, "id" | "name">): PickFighter {
+    return fighter({
+      slotKey: "MEN_LIGHTWEIGHT",
+      lastFightDate: recent,
+      ...partial,
+    });
+  }
+
+  it("keeps a ranked fighter with no history ahead of an unranked fighter with no history", () => {
+    const ranked = scored({ id: "ranked", name: "Ranked", rankingJson: rank(8) });
+    const blank = scored({ id: "blank", name: "Blank", rankingJson: null, lastFightDate: null });
+    assert.ok(autoPickScore(ranked, now) > autoPickScore(blank, now));
+    assert.ok(compareBestAvailable(ranked, blank, now) < 0);
+  });
+
+  it("does not let a high-scoring unranked fighter pass a champion", () => {
+    const champion = scored({ id: "champ", name: "Champ", rankingJson: rank("C"), lastFightDate: null });
+    const scorer = scored({
+      id: "scorer",
+      name: "Scorer",
+      rankingJson: null,
+      lastFightWon: true,
+      fantasyScores: [
+        { points: 140, date: recent },
+        { points: 130, date: new Date("2026-08-01T12:00:00.000Z") },
+      ],
+      opponentRanks: [0],
+      nextBoutJson: JSON.stringify({ opponent: "Anyone", confirmed: true }),
+    });
+    assert.ok(autoPickScore(champion, now) > autoPickScore(scorer, now));
+  });
+
+  it("prefers a recent win over a recent loss at the same rank", () => {
+    const winner = scored({ id: "w", name: "Winner", rankingJson: rank(5), lastFightWon: true });
+    const loser = scored({ id: "l", name: "Loser", rankingJson: rank(5), lastFightWon: false });
+    assert.ok(compareBestAvailable(winner, loser, now) < 0);
+  });
+
+  it("orders a mixed fixture with the champion first and a blank fighter last", () => {
+    const fixture = [
+      scored({ id: "blank", name: "No History", rankingJson: null, lastFightDate: null }),
+      scored({ id: "rank15", name: "Rank Fifteen", rankingJson: rank(15) }),
+      scored({
+        id: "winner",
+        name: "Recent Winner",
+        rankingJson: rank(4),
+        lastFightWon: true,
+        fantasyScores: [{ points: 90, date: recent }],
+        nextBoutJson: JSON.stringify({ opponent: "Contender", event: "UFC Fight Night" }),
+      }),
+      scored({ id: "champ", name: "Division Champ", rankingJson: rank("C"), lastFightWon: true, fantasyScores: [{ points: 110, date: recent }] }),
+      scored({ id: "loss", name: "Recent Loss", rankingJson: rank(4), lastFightWon: false }),
+    ];
+    const ordered = [...fixture].sort((a, b) => compareBestAvailable(a, b, now)).map((row) => row.id);
+    assert.equal(ordered[0], "champ");
+    assert.equal(ordered.at(-1), "blank");
+    assert.ok(ordered.indexOf("winner") < ordered.indexOf("loss"));
+    assert.ok(ordered.indexOf("rank15") < ordered.indexOf("blank"));
   });
 });
 

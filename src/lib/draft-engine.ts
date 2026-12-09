@@ -2,7 +2,7 @@ import "server-only";
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { evaluateCommittedPick, manualPickTurn, prepareAutoPick, type PickFighter } from "./autodraft";
+import { evaluateCommittedPick, manualPickTurn, prepareAutoPick, rankValue, type PickFighter, type PickScore } from "./autodraft";
 import {
   eligibleSlotsForFighter,
   firstEligibleSlot,
@@ -52,6 +52,78 @@ function isUniqueConflict(err: unknown) {
 /** Serializes manual picks and autopicks on one league. Mirrors the in-memory lock in autodraft tests. */
 async function lockLeague(tx: Prisma.TransactionClient, leagueId: string) {
   await tx.$queryRaw`SELECT "id" FROM "League" WHERE "id" = ${leagueId} FOR UPDATE`;
+}
+
+async function loadAutoPickFighters(tx: Prisma.TransactionClient): Promise<PickFighter[]> {
+  const fighters = await tx.fighter.findMany({
+    select: {
+      id: true,
+      name: true,
+      slotKey: true,
+      active: true,
+      rankingJson: true,
+      lastFightDate: true,
+      lastFightNote: true,
+      nextBoutJson: true,
+    },
+  });
+  const active = fighters.filter((fighter) => fighter.active);
+  const ids = active.map((fighter) => fighter.id);
+  if (ids.length === 0) return [];
+  const rankById = new Map(fighters.map((fighter) => [fighter.id, fighter.rankingJson]));
+  const [scores, lines] = await Promise.all([
+    tx.fantasyScore.findMany({
+      where: { fighterId: { in: ids } },
+      select: { fighterId: true, points: true, event: { select: { date: true } } },
+    }),
+    tx.fightStatLine.findMany({
+      where: { fighterId: { in: ids } },
+      select: {
+        fighterId: true,
+        isWinner: true,
+        fight: {
+          select: {
+            fighter1Id: true,
+            fighter2Id: true,
+            event: { select: { date: true } },
+          },
+        },
+      },
+    }),
+  ]);
+  const scoresByFighter = new Map<string, PickScore[]>();
+  for (const score of scores) {
+    const list = scoresByFighter.get(score.fighterId) ?? [];
+    list.push({ points: score.points, date: score.event.date });
+    scoresByFighter.set(score.fighterId, list);
+  }
+  const linesByFighter = new Map<string, typeof lines>();
+  for (const line of lines) {
+    if (!line.fighterId) continue;
+    const list = linesByFighter.get(line.fighterId) ?? [];
+    list.push(line);
+    linesByFighter.set(line.fighterId, list);
+  }
+  return active.map((fighter) => {
+    const history = [...(linesByFighter.get(fighter.id) ?? [])].sort(
+      (a, b) => b.fight.event.date.getTime() - a.fight.event.date.getTime(),
+    );
+    const latest = history[0];
+    const opponentRanks = history.flatMap((line) => {
+      const opponentId = line.fighterId === line.fight.fighter1Id ? line.fight.fighter2Id : line.fight.fighter1Id;
+      if (!opponentId) return [];
+      const rank = rankValue(rankById.get(opponentId));
+      return Number.isFinite(rank) ? [rank] : [];
+    });
+    return {
+      ...toPickFighter(fighter),
+      lastFightNote: fighter.lastFightNote,
+      nextBoutJson: fighter.nextBoutJson,
+      fantasyScores: scoresByFighter.get(fighter.id) ?? [],
+      lastFightWon: latest ? latest.isWinner : null,
+      opponentRanks,
+    };
+  });
 }
 
 function toPickFighter(fighter: {
@@ -216,7 +288,7 @@ export async function maybeAutoPick(leagueId: string) {
           where: { leagueId },
           select: { fighterId: true },
         });
-        const pool = await tx.fighter.findMany({ where: { active: true } });
+        const pool = await loadAutoPickFighters(tx);
         const now = new Date();
         const prepared = prepareAutoPick(
           {
@@ -230,7 +302,7 @@ export async function maybeAutoPick(leagueId: string) {
             filledSlots: member?.roster.map((r) => r.slot) ?? [],
             takenFighterIds: drafted.map((p) => p.fighterId),
           },
-          pool.map(toPickFighter),
+          pool,
           now,
         );
         if (prepared.action === "idle") return "idle";

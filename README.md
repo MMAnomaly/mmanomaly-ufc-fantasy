@@ -141,11 +141,18 @@ Each live pick stores `League.pickDeadline` (server-authoritative). `pickClockSe
 
 When `now >= pickDeadline` and the league is still `DRAFTING` on that pick, the server autodrafts inside a transaction (`SELECT … FOR UPDATE` on the league row) and advances the snake. The same check runs when any client loads draft state (`GET /api/leagues/:id/draft`, including the room’s ~2s poll) and when `GET` or `POST /api/jobs/draft-tick` runs with `Authorization: Bearer $CRON_SECRET`.
 
-Autopick ranking uses data already on `Fighter` (no invented rank column):
+Autopick ranking is a higher-is-better score from data already stored. It does not change fantasy points or standings. Weights live in `src/lib/autodraft.ts`.
 
-1. Tapology division rank in `rankingJson.rank`: champion `"C"` first, then 1, 2, 3…. Null or missing ranks are last. A rank of 2 in one division is treated as better than a rank of 5 in another, because that is the only quality signal in the seed.
-2. More recent `lastFightDate` (nulls last).
-3. Name A→Z, then fighter id.
+| Signal | Weight |
+| --- | --- |
+| Division rank | Champion 200, then minus 8 per rank step (rank 1 = 192, rank 15 = 80). No rank is 0. |
+| Fantasy points | 0.35 × average `FantasyScore.points` + 0.15 × the most recent fight's points. No scores add 0. |
+| Last result | +10 for a win, −6 for a loss, from the latest stat line or a win/loss word in `lastFightNote`. |
+| Recency | +8 if the last fight was within 90 days, +4 within 180, 0 within a year, otherwise −10. No date is a layoff. |
+| Schedule | 2 × the average of `max(0, 15 − opponent rank)` across recent opponents with a known rank. |
+| Upcoming bout | +5 when `nextBoutJson` names an opponent or event and is not marked unconfirmed. |
+
+A fighter with no history stays near 0 and does not pass a ranked fighter who also has no scored fights. Ties break by more recent `lastFightDate`, then name A→Z, then fighter id.
 
 Only `active` fighters who are not already drafted are eligible. The best of those who fit an **open** slot is taken. If that fighter’s weight class is still open, they fill that slot. Flex is used only when the best remaining fighter does not match an open dedicated slot. A manual pick uses the same server check inside the league lock: the fighter row has to be active, the slot has to be open and legal for that fighter (their division or Flex), and the fighter has to be undrafted in this league. The history row is stored with `autoPick` and shown with an **Auto** badge.
 
