@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { forceAutoPickAction, makePickAction } from "@/app/actions/draft";
-import { CLASS_LABELS, SLOT_LABELS, SLOT_SHORT, type ClassKey, type RosterSlotKey } from "@/lib/slots";
+import { CLASS_LABELS, CLASS_TO_SLOT, SLOT_LABELS, SLOT_SHORT, type ClassKey, type RosterSlotKey } from "@/lib/slots";
 import { TeamAvatar } from "./team-avatar";
 
 type Fighter = {
@@ -47,6 +47,13 @@ type DraftState = {
     isYou: boolean;
   } | null;
   myTeam: { id: string; teamName: string; avatarUrl?: string | null; openSlots: string[] } | null;
+  viewer: {
+    membershipId: string;
+    teamName: string;
+    openSlots: string[];
+    filled: { slot: string; label: string; fighterName: string; classKey: string }[];
+    isOnTheClock: boolean;
+  } | null;
   picks: {
     pickNumber: number;
     slot: string;
@@ -102,7 +109,8 @@ function formatClock(seconds: number | null) {
 export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: DraftState }) {
   const [state, setState] = useState(initial);
   const [query, setQuery] = useState("");
-  const [slot, setSlot] = useState(initial.onTheClock?.openSlots[0] ?? "");
+  const [classFilter, setClassFilter] = useState("all");
+  const [slot, setSlot] = useState(initial.viewer?.openSlots[0] ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const remaining = useCountdown(state.league.pickDeadline);
@@ -133,21 +141,40 @@ export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: Dr
     };
   }, [leagueId, clockExpired]);
 
-  const openSlots = state.onTheClock?.openSlots ?? [];
-  const activeSlot = openSlots.includes(slot) ? slot : (openSlots[0] ?? "");
+  const viewerSlots = state.viewer?.openSlots ?? [];
+  const viewerKey = viewerSlots.join("|");
+  const myTurn = state.league.status === "DRAFTING" && Boolean(state.onTheClock?.isYou);
+  const wasMyTurn = useRef(myTurn);
+  useEffect(() => {
+    const slots = viewerKey.length > 0 ? viewerKey.split("|") : [];
+    if (myTurn && !wasMyTurn.current) {
+      setSlot(slots[0] ?? "");
+    } else {
+      setSlot((current) => (slots.includes(current) ? current : (slots[0] ?? "")));
+    }
+    wasMyTurn.current = myTurn;
+  }, [myTurn, viewerKey]);
 
-  const canPick = state.league.status === "DRAFTING" && Boolean(state.onTheClock?.isYou);
+  const activeSlot = viewerSlots.includes(slot) ? slot : (viewerSlots[0] ?? "");
+  const canPick = myTurn;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return state.available.filter((f) => {
-      if (activeSlot && activeSlot.startsWith("FLEX") === false && f.slotKey !== activeSlot) return false;
+    return state.available.filter((fighter) => {
+      if (classFilter !== "all" && fighter.classKey !== classFilter) return false;
       if (!q) return true;
-      return f.name.toLowerCase().includes(q) || f.classKey.includes(q.replace(/\s+/g, "_"));
+      return fighter.name.toLowerCase().includes(q) || fighter.classKey.includes(q.replace(/\s+/g, "_"));
     });
-  }, [state.available, query, activeSlot]);
+  }, [state.available, query, classFilter]);
+
+  function fighterFitsSelected(slotKey: string) {
+    if (!activeSlot) return false;
+    if (activeSlot.startsWith("FLEX")) return true;
+    return slotKey === activeSlot;
+  }
 
   function draft(fighterId: string) {
+    if (!canPick) return;
     if (!activeSlot) {
       setError("Choose a roster slot first.");
       return;
@@ -227,20 +254,57 @@ export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: Dr
           </div>
         </div>
 
-        {state.league.status === "DRAFTING" && canPick && (
+        {state.league.status === "DRAFTING" && state.viewer ? (
           <div className="rounded-md border border-line bg-panel p-5">
-            <p className="mb-3 text-[11px] uppercase tracking-[0.22em] text-mist">Open slot for this pick</p>
-            <div className="mb-4 flex flex-wrap gap-2">
-              {(state.onTheClock?.openSlots ?? []).map((s) => (
+            {!canPick && state.onTheClock ? (
+              <p className="mb-4 text-sm text-amber">{state.onTheClock.teamName} is on the clock</p>
+            ) : null}
+            <p className="mb-3 text-[11px] uppercase tracking-[0.22em] text-mist">Your open slots</p>
+            <div className="mb-3 flex flex-wrap gap-2">
+              {viewerSlots.map((entry) => (
                 <button
-                  key={s}
+                  key={entry}
                   className={`rounded-sm border px-2.5 py-1 text-xs tracking-wide ${
-                    slot === s || activeSlot === s ? "border-amber bg-amber/10 text-amber" : "border-line text-mist hover:text-paper"
+                    activeSlot === entry ? "border-amber bg-amber/10 text-amber" : "border-line text-mist hover:text-paper"
                   }`}
-                  onClick={() => setSlot(s)}
+                  onClick={() => {
+                    setSlot(entry);
+                    const match = (Object.entries(CLASS_TO_SLOT) as [ClassKey, string][]).find(([, slotKey]) => slotKey === entry);
+                    if (match) setClassFilter(match[0]);
+                    else setClassFilter("all");
+                  }}
                   type="button"
                 >
-                  {SLOT_SHORT[s as RosterSlotKey] ?? s}
+                  {SLOT_SHORT[entry as RosterSlotKey] ?? entry}
+                  <span className="ml-1 text-[10px] uppercase tracking-[0.12em]">
+                    {SLOT_LABELS[entry as RosterSlotKey] ?? entry}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {state.viewer.filled.length > 0 ? (
+              <p className="mb-4 text-xs text-mist">
+                Filled: {state.viewer.filled.map((row) => `${row.label} · ${row.fighterName}`).join(" · ")}
+              </p>
+            ) : (
+              <p className="mb-4 text-xs text-mist">No slots filled yet.</p>
+            )}
+            <div className="mb-4 flex flex-wrap gap-2">
+              <button
+                className={`rounded-sm border px-2.5 py-1 text-xs ${classFilter === "all" ? "border-amber text-amber" : "border-line text-mist"}`}
+                onClick={() => setClassFilter("all")}
+                type="button"
+              >
+                All classes
+              </button>
+              {(Object.keys(CLASS_TO_SLOT) as ClassKey[]).map((key) => (
+                <button
+                  key={key}
+                  className={`rounded-sm border px-2.5 py-1 text-xs ${classFilter === key ? "border-amber text-amber" : "border-line text-mist"}`}
+                  onClick={() => setClassFilter(key)}
+                  type="button"
+                >
+                  {CLASS_LABELS[key]}
                 </button>
               ))}
             </div>
@@ -262,44 +326,38 @@ export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: Dr
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.slice(0, 80).map((f) => (
-                    <tr className="border-t border-line/70" key={f.id}>
-                      <td className="py-2">
-                        <div className="font-medium">{f.name}</div>
-                        <div className="text-xs text-mist">
-                          {[rankingLabel(f.rankingJson), nextBoutLabel(f.nextBoutJson)].filter(Boolean).join(" · ")}
-                        </div>
-                      </td>
-                      <td className="text-mist">{CLASS_LABELS[f.classKey as ClassKey] ?? f.classKey}</td>
-                      <td className="text-mist">{f.record ?? "—"}</td>
-                      <td className="text-right">
-                        <button
-                          className="rounded-sm bg-blood px-3 py-1 text-xs font-semibold text-white hover:bg-blood-dim disabled:opacity-40"
-                          disabled={pending}
-                          onClick={() => draft(f.id)}
-                          type="button"
-                        >
-                          Draft
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {filtered.slice(0, 80).map((f) => {
+                    const fits = fighterFitsSelected(f.slotKey);
+                    return (
+                      <tr className="border-t border-line/70" key={f.id}>
+                        <td className="py-2">
+                          <div className="font-medium">{f.name}</div>
+                          <div className="text-xs text-mist">
+                            {[rankingLabel(f.rankingJson), nextBoutLabel(f.nextBoutJson)].filter(Boolean).join(" · ")}
+                          </div>
+                        </td>
+                        <td className="text-mist">{CLASS_LABELS[f.classKey as ClassKey] ?? f.classKey}</td>
+                        <td className="text-mist">{f.record ?? "—"}</td>
+                        <td className="text-right">
+                          <button
+                            className="rounded-sm bg-blood px-3 py-1 text-xs font-semibold text-white hover:bg-blood-dim disabled:opacity-40"
+                            disabled={!canPick || pending || !fits}
+                            onClick={() => draft(f.id)}
+                            type="button"
+                          >
+                            Draft
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
               {filtered.length > 80 ? (
                 <p className="mt-2 text-xs text-mist">Showing 80 of {filtered.length}. Narrow the search.</p>
               ) : null}
-              {filtered.length === 0 ? <p className="py-6 text-sm text-mist">No fighters match that slot/search.</p> : null}
+              {filtered.length === 0 ? <p className="py-6 text-sm text-mist">No fighters match that search.</p> : null}
             </div>
-          </div>
-        )}
-
-        {state.league.status === "DRAFTING" && !canPick && state.onTheClock ? (
-          <div className="rounded-md border border-line bg-panel p-5">
-            <p className="font-display text-2xl tracking-wide">{state.onTheClock.teamName} is on the clock</p>
-            <p className="mt-1 text-sm text-mist">
-              Only that team can draft this turn. Your Draft buttons turn on when it is your pick.
-            </p>
           </div>
         ) : null}
 
