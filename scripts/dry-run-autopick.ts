@@ -4,14 +4,22 @@
  *   DATABASE_URL=... npx tsx scripts/dry-run-autopick.ts
  */
 import { PrismaClient } from "@prisma/client";
-import { autoPickParts, compareBestAvailable, rankValue, type PickFighter, type PickScore } from "../src/lib/autodraft";
+import {
+  autoPickContext,
+  autoPickParts,
+  compareBestAvailable,
+  rankValue,
+  resultFromStatLine,
+  type PickFighter,
+  type PickScore,
+} from "../src/lib/autodraft";
 import { CLASS_LABELS, CLASS_TO_SLOT, type ClassKey } from "../src/lib/slots";
 
 const prisma = new PrismaClient();
 const now = new Date();
 
-function line(label: string, row: PickFighter & { classKey: string }) {
-  const parts = autoPickParts(row, now);
+function line(label: string, row: PickFighter & { classKey: string }, context: ReturnType<typeof autoPickContext>) {
+  const parts = autoPickParts(row, now, context);
   return `${label}  ${row.name}  total ${parts.total.toFixed(3)}  points ${parts.points.toFixed(3)}  form ${parts.form.toFixed(3)}  schedule ${parts.schedule.toFixed(3)}  rank ${parts.rank.toFixed(3)}  upcoming ${parts.upcoming.toFixed(3)}  ${CLASS_LABELS[row.classKey as ClassKey] ?? row.classKey}`;
 }
 
@@ -31,6 +39,7 @@ async function main() {
       lastFightDate: true,
       lastFightNote: true,
       nextBoutJson: true,
+      record: true,
     },
   });
   const active = fighters.filter((fighter) => fighter.active);
@@ -46,7 +55,17 @@ async function main() {
       select: {
         fighterId: true,
         isWinner: true,
-        fight: { select: { fighter1Id: true, fighter2Id: true, event: { select: { date: true } } } },
+        result: true,
+        method: true,
+        fight: {
+          select: {
+            fighter1Id: true,
+            fighter2Id: true,
+            method: true,
+            winnerName: true,
+            event: { select: { date: true } },
+          },
+        },
       },
     }),
   ]);
@@ -84,21 +103,32 @@ async function main() {
       lastFightDate: fighter.lastFightDate,
       lastFightNote: fighter.lastFightNote,
       nextBoutJson: fighter.nextBoutJson,
+      record: fighter.record,
       fantasyScores: scoresByFighter.get(fighter.id) ?? [],
       lastFightWon: latest ? latest.isWinner : null,
+      lastFightResult: latest
+        ? resultFromStatLine({
+            isWinner: latest.isWinner,
+            result: latest.result,
+            method: latest.method,
+            fightMethod: latest.fight.method,
+            winnerName: latest.fight.winnerName,
+          })
+        : null,
       opponentRanks,
     };
   });
-  pool.sort((a, b) => compareBestAvailable(a, b, now));
+  const context = autoPickContext(pool);
+  pool.sort((a, b) => compareBestAvailable(a, b, now, context));
   console.log(`Active fighters ${pool.length}. Scored fights ${scores.length}. Read only.`);
   console.log("\nTop 20");
-  pool.slice(0, 20).forEach((row, index) => console.log(line(String(index + 1).padStart(2, " "), row)));
+  pool.slice(0, 20).forEach((row, index) => console.log(line(String(index + 1).padStart(2, " "), row, context)));
   console.log("\nTop 3 by class");
   for (const classKey of Object.keys(CLASS_TO_SLOT) as ClassKey[]) {
     const rows = pool.filter((row) => row.classKey === classKey).slice(0, 3);
     console.log(`\n${CLASS_LABELS[classKey]}`);
     if (rows.length === 0) console.log("  (none)");
-    rows.forEach((row, index) => console.log(line(`  ${index + 1}`, row)));
+    rows.forEach((row, index) => console.log(line(`  ${index + 1}`, row, context)));
   }
 }
 

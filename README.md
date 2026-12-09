@@ -145,13 +145,13 @@ Autopick ranking is a higher-is-better score from data already stored. It does n
 
 | Signal | Weight | 0–1 scale |
 | --- | --- | --- |
-| Fantasy points | 0.40 | 65% of the average `FantasyScore` plus 35% of the most recent fight, each divided by 120 and capped at 1. No scored fights is 0. This is the largest weight. |
-| Recent form | 0.20 | 60% result (win 1, unknown 0.5, loss 0) and 40% recency (1 within 90 days, 0.66 within 180, 0.33 within a year, else 0). No date and no result is 0. |
+| Fantasy points | 0.40 | 65% of the average `FantasyScore` plus 35% of the most recent fight, each divided by 250 and capped at 1. A 120-point night is 0.48 of this signal, so one finish does not pin every big night to the ceiling. No scored fights are imputed from division rank: champion 0.85, sliding to 0.35 at rank 15, with a 0.15 floor for unranked fighters. This is the largest weight. |
+| Recent form | 0.20 | 60% result (win 1, draw 0.5, loss 0, unknown 0.5) and 40% recency (1 within 90 days, 0.66 within 180, 0.33 within a year, else 0). A missing date is taken from `nextBoutJson` when that date exists (a future booking counts as recent activity; a past date is treated as the last fight), then from a win-loss `record`, then 0.5. A leading `W —`, `L —`, or `D —` in `lastFightNote` is the result. Unknown form is not 0. |
 | Division rank | 0.20 | Prior for thin scoring history. Champion is 1. Rank n is `(16−n)/16`. No rank is 0, so rank 15 still beats an unranked fighter. |
-| Schedule | 0.15 | Average of `(15 − opponent rank) / 15` for recent opponents with a known rank. None known is 0. |
-| Upcoming bout | 0.05 | 1 when `nextBoutJson` names an opponent or event and is not marked unconfirmed. |
+| Schedule | 0.15 | Average of `(15 − opponent rank) / 15` for recent opponents with a known rank. None known uses the median of the fighters who do have a schedule, or 0.5 when the pool has none. |
+| Upcoming bout | 0.05 | 1 only when `nextBoutJson` names an opponent or event, is not marked unconfirmed, and its date is today or later in America/Los_Angeles. A past card such as UFC Vegas 121 gets no bonus. |
 
-A fighter with no rank, no scores, no result, and no date scores 0 and does not pass a ranked fighter. Ties break by more recent `lastFightDate`, then name A→Z, then fighter id.
+A fighter with no rank still receives the 0.15 points floor, so a ranked fighter with no scored fights stays ahead of a blank. Ties break by more recent `lastFightDate`, then name A→Z, then fighter id.
 
 Only `active` fighters who are not already drafted are eligible. The best of those who fit an **open** slot is taken. If that fighter’s weight class is still open, they fill that slot. Flex is used only when the best remaining fighter does not match an open dedicated slot. A manual pick uses the same server check inside the league lock: the fighter row has to be active, the slot has to be open and legal for that fighter (their division or Flex), and the fighter has to be undrafted in this league. The history row is stored with `autoPick` and shown with an **Auto** badge.
 

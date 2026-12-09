@@ -2,7 +2,15 @@ import "server-only";
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { evaluateCommittedPick, manualPickTurn, prepareAutoPick, rankValue, type PickFighter, type PickScore } from "./autodraft";
+import {
+  evaluateCommittedPick,
+  manualPickTurn,
+  prepareAutoPick,
+  rankValue,
+  resultFromStatLine,
+  type PickFighter,
+  type PickScore,
+} from "./autodraft";
 import {
   eligibleSlotsForFighter,
   firstEligibleSlot,
@@ -65,6 +73,7 @@ async function loadAutoPickFighters(tx: Prisma.TransactionClient): Promise<PickF
       lastFightDate: true,
       lastFightNote: true,
       nextBoutJson: true,
+      record: true,
     },
   });
   const active = fighters.filter((fighter) => fighter.active);
@@ -81,10 +90,14 @@ async function loadAutoPickFighters(tx: Prisma.TransactionClient): Promise<PickF
       select: {
         fighterId: true,
         isWinner: true,
+        result: true,
+        method: true,
         fight: {
           select: {
             fighter1Id: true,
             fighter2Id: true,
+            method: true,
+            winnerName: true,
             event: { select: { date: true } },
           },
         },
@@ -119,8 +132,18 @@ async function loadAutoPickFighters(tx: Prisma.TransactionClient): Promise<PickF
       ...toPickFighter(fighter),
       lastFightNote: fighter.lastFightNote,
       nextBoutJson: fighter.nextBoutJson,
+      record: fighter.record,
       fantasyScores: scoresByFighter.get(fighter.id) ?? [],
       lastFightWon: latest ? latest.isWinner : null,
+      lastFightResult: latest
+        ? resultFromStatLine({
+            isWinner: latest.isWinner,
+            result: latest.result,
+            method: latest.method,
+            fightMethod: latest.fight.method,
+            winnerName: latest.fight.winnerName,
+          })
+        : null,
       opponentRanks,
     };
   });

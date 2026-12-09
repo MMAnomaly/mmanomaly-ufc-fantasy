@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  autoPickContext,
   autoPickParts,
   autoPickScore,
+  AUTO_POINTS_CAP,
+  AUTO_WEIGHT_UPCOMING,
   chooseAutoPick,
   commitEvaluatedPick,
   compareBestAvailable,
   manualPickTurn,
   prepareAutoPick,
+  resultFromStatLine,
   type DraftSnapshot,
   type PickFighter,
 } from "./autodraft";
@@ -152,30 +156,120 @@ describe("composite auto-pick score", () => {
   it("keeps a ranked fighter with no scored fights ahead of a fighter with no history", () => {
     const ranked = scored({ id: "ranked", name: "Ranked", rankingJson: rank(8), lastFightDate: null });
     const blank = scored({ id: "blank", name: "Blank", rankingJson: null, lastFightDate: null });
-    assert.equal(autoPickScore(blank, now), 0);
+    assert.ok(autoPickScore(blank, now) > 0);
+    assert.ok(autoPickParts(ranked, now).points > autoPickParts(blank, now).points);
     assert.ok(autoPickScore(ranked, now) > autoPickScore(blank, now));
     assert.ok(compareBestAvailable(ranked, blank, now) < 0);
   });
 
-  it("lets fantasy points outweigh a champion who has no scored fights", () => {
-    const champion = scored({ id: "champ", name: "Champ", rankingJson: rank("C"), lastFightDate: null });
-    const scorer = scored({
-      id: "scorer",
-      name: "Scorer",
+  it("ranks an inactive champion with no data above an unranked fighter with one 120-point fight", () => {
+    const champion = scored({
+      id: "champ",
+      name: "Silent Champ",
+      active: false,
+      rankingJson: rank("C"),
+      lastFightDate: null,
+      fantasyScores: [],
+    });
+    const oneNight = scored({
+      id: "flash",
+      name: "One Night",
       rankingJson: null,
       lastFightWon: true,
-      fantasyScores: [
-        { points: 140, date: recent },
-        { points: 130, date: new Date("2026-08-01T12:00:00.000Z") },
-      ],
-      opponentRanks: [0],
-      nextBoutJson: JSON.stringify({ opponent: "Anyone", confirmed: true }),
+      lastFightDate: recent,
+      fantasyScores: [{ points: 120, date: recent }],
     });
-    assert.ok(autoPickScore(scorer, now) > autoPickScore(champion, now));
-    const parts = autoPickParts(scorer, now);
-    assert.ok(parts.points >= parts.rank);
-    assert.ok(parts.points >= parts.form);
-    assert.ok(parts.points > parts.upcoming);
+    assert.ok(autoPickScore(champion, now) > autoPickScore(oneNight, now));
+    const champParts = autoPickParts(champion, now);
+    const nightParts = autoPickParts(oneNight, now);
+    assert.ok(champParts.points > nightParts.points);
+    assert.ok(nightParts.points < AUTO_WEIGHT_UPCOMING * 10);
+    assert.ok(120 / AUTO_POINTS_CAP < 1);
+  });
+
+  it("does not bonus a next bout whose date is already past", () => {
+    const past = scored({
+      id: "past",
+      name: "Past Card",
+      rankingJson: rank(10),
+      nextBoutJson: JSON.stringify({ opponent: "Someone", event: "UFC Vegas 121", date: "2026-09-26", confirmed: true }),
+    });
+    const future = scored({
+      id: "future",
+      name: "Future Card",
+      rankingJson: rank(10),
+      nextBoutJson: JSON.stringify({ opponent: "Someone", event: "UFC 330", date: "2027-02-01", confirmed: true }),
+    });
+    const undated = scored({
+      id: "undated",
+      name: "Undated Card",
+      rankingJson: rank(10),
+      nextBoutJson: JSON.stringify({ opponent: "Someone", event: "UFC Fight Night", confirmed: true }),
+    });
+    assert.equal(autoPickParts(past, now).upcoming, 0);
+    assert.equal(autoPickParts(undated, now).upcoming, 0);
+    assert.equal(autoPickParts(future, now).upcoming, AUTO_WEIGHT_UPCOMING);
+    assert.ok(autoPickScore(future, now) > autoPickScore(past, now));
+  });
+
+  it("parses a leading W, L, or D and scores a draw between a win and a loss", () => {
+    const win = scored({ id: "w", name: "Note Win", rankingJson: rank(6), lastFightNote: "W — KO/TKO, Round 1" });
+    const draw = scored({ id: "d", name: "Note Draw", rankingJson: rank(6), lastFightNote: "D — Majority" });
+    const loss = scored({ id: "l", name: "Note Loss", rankingJson: rank(6), lastFightNote: "L — Unanimous" });
+    assert.ok(autoPickScore(win, now) > autoPickScore(draw, now));
+    assert.ok(autoPickScore(draw, now) > autoPickScore(loss, now));
+    const fromFlag = scored({
+      id: "flag",
+      name: "Flag Draw",
+      rankingJson: rank(6),
+      lastFightWon: false,
+      lastFightResult: "draw",
+    });
+    const fromLoss = scored({
+      id: "flag-loss",
+      name: "Flag Loss",
+      rankingJson: rank(6),
+      lastFightWon: false,
+      lastFightResult: "loss",
+    });
+    assert.ok(autoPickScore(fromFlag, now) > autoPickScore(fromLoss, now));
+    assert.equal(
+      resultFromStatLine({ isWinner: false, result: "NC", method: "M-DEC", fightMethod: "M-DEC", winnerName: null }),
+      "draw",
+    );
+    assert.equal(resultFromStatLine({ isWinner: false, result: "NC", method: "No Contest", winnerName: null }), null);
+    assert.equal(resultFromStatLine({ isWinner: true, result: "WIN", method: "KO/TKO", winnerName: "Note Win" }), "win");
+  });
+
+  it("imputes missing points from rank and uses a higher cap than 120", () => {
+    const champion = autoPickParts(scored({ id: "c", name: "C", rankingJson: rank("C"), lastFightDate: null }), now);
+    const fifteen = autoPickParts(scored({ id: "r", name: "R", rankingJson: rank(15), lastFightDate: null }), now);
+    const blank = autoPickParts(scored({ id: "b", name: "B", rankingJson: null, lastFightDate: null }), now);
+    assert.ok(Math.abs(champion.points - 0.85 * 0.4) < 0.001);
+    assert.ok(Math.abs(fifteen.points - 0.35 * 0.4) < 0.001);
+    assert.ok(blank.points > 0);
+    assert.ok(blank.points < fifteen.points);
+    const bigger = autoPickParts(
+      scored({ id: "big", name: "Big", fantasyScores: [{ points: 200, date: recent }], lastFightWon: true }),
+      now,
+    );
+    const smaller = autoPickParts(
+      scored({ id: "mid", name: "Mid", fantasyScores: [{ points: 120, date: recent }], lastFightWon: true }),
+      now,
+    );
+    assert.ok(bigger.points > smaller.points);
+    assert.ok(smaller.points < 0.4);
+  });
+
+  it("fills an unknown schedule with the pool median", () => {
+    const tough = scored({ id: "tough", name: "Tough", opponentRanks: [0] });
+    const soft = scored({ id: "soft", name: "Soft", opponentRanks: [15] });
+    const unknown = scored({ id: "unknown", name: "Unknown", rankingJson: rank(9) });
+    const context = autoPickContext([tough, soft, unknown]);
+    const parts = autoPickParts(unknown, now, context);
+    assert.equal(context.scheduleMedian, 0.5);
+    assert.ok(Math.abs(parts.schedule - 0.075) < 0.001);
+    assert.ok(autoPickParts(tough, now, context).schedule > parts.schedule);
   });
 
   it("prefers a recent win over a recent loss at the same rank", () => {
@@ -197,7 +291,13 @@ describe("composite auto-pick score", () => {
         nextBoutJson: JSON.stringify({ opponent: "Contender", event: "UFC Fight Night" }),
       }),
       scored({ id: "champ", name: "Division Champ", rankingJson: rank("C"), lastFightWon: true, fantasyScores: [{ points: 110, date: recent }] }),
-      scored({ id: "loss", name: "Recent Loss", rankingJson: rank(4), lastFightWon: false }),
+      scored({
+        id: "loss",
+        name: "Recent Loss",
+        rankingJson: rank(4),
+        lastFightWon: false,
+        fantasyScores: [{ points: 40, date: recent }],
+      }),
     ];
     const ordered = [...fixture].sort((a, b) => compareBestAvailable(a, b, now)).map((row) => row.id);
     assert.equal(ordered[0], "champ");
@@ -227,7 +327,7 @@ describe("autopick eligibility", () => {
               ...heavy,
               lastFightWon: true,
               lastFightDate: new Date("2026-11-20T00:00:00.000Z"),
-              fantasyScores: [{ points: 110, date: new Date("2026-11-20T00:00:00.000Z") }],
+              fantasyScores: [{ points: 200, date: new Date("2026-11-20T00:00:00.000Z") }],
             }
           : row,
       ),

@@ -6,6 +6,7 @@ import {
   totalPicks,
 } from "./draft";
 import { fighterFitsSlot, isFlexSlot, isRosterSlot } from "./slots";
+import { isIsoDate, losAngelesDateKey, parseNextBout } from "./upcoming-card";
 
 /**
  * Best-available autodraft. Nothing is written except the pick itself.
@@ -14,19 +15,26 @@ import { fighterFitsSlot, isFlexSlot, isRosterSlot } from "./slots";
  * so `autoPickScore` is also 0–1 and higher is drafted first.
  *
  *   points    0.40  65% average FantasyScore points + 35% most recent fight,
- *                   each divided by AUTO_POINTS_CAP (120) and capped at 1.
- *                   No scored fights → 0. This is the largest single weight.
- *   form      0.20  60% result (win 1, unknown 0.5, loss 0) + 40% recency
+ *                   each divided by AUTO_POINTS_CAP (250) and capped at 1.
+ *                   A 120-point night is 0.48 of this signal, so one finish does not
+ *                   tie every other big night at the ceiling. No scored fights are
+ *                   imputed from division rank: champion 0.85, rank 15 is 0.35,
+ *                   unranked fighters get a 0.15 floor. This is the largest weight.
+ *   form      0.20  60% result (win 1, draw 0.5, loss 0, unknown 0.5) + 40% recency
  *                   (1 within 90 days, 0.66 within 180, 0.33 within 365, else 0).
- *                   No date and no result → 0.
+ *                   A missing date is estimated from a future or past next bout, then
+ *                   from a win-loss record, then 0.5. Unknown form is not 0.
  *   schedule  0.15  Average of (15 − opponent rank) / 15. Champion opponents are 1.
- *                   No known opponent ranks → 0.
+ *                   No known opponent ranks use the pool median (0.5 when nobody
+ *                   in the pool has a schedule).
  *   rank      0.20  Prior when scoring history is thin. Champion 1, rank n = (16−n)/16,
  *                   no rank 0. Rank 15 is still above an unranked fighter.
- *   upcoming  0.05  1 when nextBoutJson names an opponent or event and is not unconfirmed.
+ *   upcoming  0.05  1 only when nextBoutJson names an opponent or event, is not
+ *                   unconfirmed, and its date is today or later in America/Los_Angeles.
  *
- * A fighter with no rank, no scores, no result, and no date scores 0, so they do not
- * pass a ranked fighter. Ties break by more recent lastFightDate, then name A→Z, then id.
+ * A fighter with no rank still gets the small points floor, so a ranked fighter with
+ * no scored fights stays ahead of a blank. Ties break by more recent lastFightDate,
+ * then name A→Z, then id.
  *
  * Slot:
  * The best active, undrafted fighter who fits an open slot is chosen. If their
@@ -38,10 +46,16 @@ export const AUTO_WEIGHT_FORM = 0.2;
 export const AUTO_WEIGHT_SCHEDULE = 0.15;
 export const AUTO_WEIGHT_RANK = 0.2;
 export const AUTO_WEIGHT_UPCOMING = 0.05;
-/** DraftKings points that count as a full points signal. */
-export const AUTO_POINTS_CAP = 120;
+/** DraftKings points that count as a full points signal. Above a normal finish, so 120 does not saturate. */
+export const AUTO_POINTS_CAP = 250;
 export const AUTO_POINTS_AVG_SHARE = 0.65;
 export const AUTO_POINTS_RECENT_SHARE = 0.35;
+/** Imputed points unit when a fighter has no FantasyScore rows. */
+export const AUTO_POINTS_CHAMPION = 0.85;
+export const AUTO_POINTS_RANK_15 = 0.35;
+export const AUTO_POINTS_UNRANKED = 0.15;
+/** Used when the pool has no fighter with a known opponent rank. */
+export const AUTO_SCHEDULE_FALLBACK = 0.5;
 
 export type PickScore = { points: number; date?: Date | null };
 
@@ -54,12 +68,21 @@ export type PickFighter = {
   lastFightDate?: Date | null;
   lastFightNote?: string | null;
   nextBoutJson?: string | null;
+  /** Win-loss record such as "18-3-0". Used only to estimate recency when no date is stored. */
+  record?: string | null;
   /** Fantasy points already scored. Empty means no history, not a zero-point fighter. */
   fantasyScores?: PickScore[];
   /** Latest fight result when a stat line or note says so. */
   lastFightWon?: boolean | null;
+  /** Wins over lastFightWon when a stat line can tell a draw from a loss. */
+  lastFightResult?: "win" | "loss" | "draw" | null;
   /** Division ranks of recent opponents. 0 is champion. Unranked opponents are omitted. */
   opponentRanks?: number[];
+};
+
+export type AutoPickContext = {
+  /** 0–1 schedule unit used when this fighter has no opponent ranks. */
+  scheduleMedian: number;
 };
 
 export type DraftSnapshot = {
@@ -116,12 +139,60 @@ export function rankUnit(rankingJson?: string | null): number {
   return clamp01((16 - rank) / 16);
 }
 
-function resultFromNote(note?: string | null): boolean | null {
+export type FightResult = "win" | "loss" | "draw";
+
+/** Leading "W —", "L —", or "D —" (em dash, en dash, or hyphen), then the older win/loss words. */
+export function noteFightResult(note?: string | null): FightResult | null {
   if (!note) return null;
+  const lead = note.trim().match(/^([WLD])\s*[—–-]/i);
+  if (lead) {
+    const letter = lead[1].toUpperCase();
+    if (letter === "W") return "win";
+    if (letter === "L") return "loss";
+    return "draw";
+  }
   const text = note.toLowerCase();
-  if (/\b(win|wins|won|defeat(?:ed)?)\b/.test(text)) return true;
-  if (/\b(loss|losses|lost)\b/.test(text)) return false;
+  if (/\b(draw|drawn)\b/.test(text)) return "draw";
+  if (/\b(win|wins|won|defeat(?:ed)?)\b/.test(text)) return "win";
+  if (/\b(loss|losses|lost)\b/.test(text)) return "loss";
   return null;
+}
+
+/** A decision with no winner is a draw. A no-contest is unknown, not a loss. */
+export function resultFromStatLine(line: {
+  isWinner: boolean;
+  result?: string | null;
+  method?: string | null;
+  fightMethod?: string | null;
+  winnerName?: string | null;
+}): FightResult | null {
+  const method = `${line.method ?? ""} ${line.fightMethod ?? ""}`.toLowerCase();
+  const result = (line.result ?? "").toUpperCase();
+  if (result === "DRAW" || result === "D" || method.includes("draw")) return "draw";
+  if (line.isWinner || result === "WIN" || result === "W") return "win";
+  const decision = method.includes("dec") || method.includes("decision");
+  const noContest = result === "NC" || method.includes("no contest") || method.includes("overturned");
+  if (!line.winnerName && decision && !method.includes("no contest") && !method.includes("overturned")) return "draw";
+  if (noContest) return null;
+  if (line.isWinner === false) return "loss";
+  return null;
+}
+
+export function resolveFightResult(fighter: PickFighter): FightResult | null {
+  if (fighter.lastFightResult === "win" || fighter.lastFightResult === "loss" || fighter.lastFightResult === "draw") {
+    return fighter.lastFightResult;
+  }
+  const noted = noteFightResult(fighter.lastFightNote);
+  if (noted) return noted;
+  if (fighter.lastFightWon === true) return "win";
+  if (fighter.lastFightWon === false) return "loss";
+  return null;
+}
+
+function resultUnit(result: FightResult | null): number {
+  if (result === "win") return 1;
+  if (result === "loss") return 0;
+  return 0.5;
 }
 
 function recencyUnit(date: Date | null | undefined, now: Date): number {
@@ -134,44 +205,94 @@ function recencyUnit(date: Date | null | undefined, now: Date): number {
   return 0;
 }
 
-/** 0–1. No date and no win/loss is 0, so a blank fighter gets no form credit. */
-export function formUnit(fighter: PickFighter, now: Date): number {
-  const won = fighter.lastFightWon ?? resultFromNote(fighter.lastFightNote);
-  const hasDate = fightTime(fighter.lastFightDate) !== Number.NEGATIVE_INFINITY;
-  if (won == null && !hasDate) return 0;
-  const result = won === true ? 1 : won === false ? 0 : 0.5;
-  return clamp01(0.6 * result + 0.4 * recencyUnit(fighter.lastFightDate, now));
+function isoDateToUtc(isoDate: string): Date {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day, 20, 0, 0));
 }
 
-/** 0–1. No scored fights is 0, not a low average. */
-export function pointsUnit(scores: PickScore[] | undefined): number {
-  if (!scores || scores.length === 0) return 0;
+/** A record of "18-3" or "18-3-0" means they have fought. "0-0" does not. */
+function recordShowsAFight(record?: string | null): boolean {
+  if (!record) return false;
+  const match = record.trim().match(/^(\d+)\s*[-–]\s*(\d+)/);
+  if (!match) return false;
+  return Number(match[1]) + Number(match[2]) > 0;
+}
+
+function estimatedRecency(fighter: PickFighter, now: Date): number {
+  if (fightTime(fighter.lastFightDate) !== Number.NEGATIVE_INFINITY) return recencyUnit(fighter.lastFightDate, now);
+  const bout = parseNextBout(fighter.nextBoutJson);
+  if (bout?.date && isIsoDate(bout.date)) {
+    const today = losAngelesDateKey(now);
+    if (bout.date >= today) return 0.66;
+    return recencyUnit(isoDateToUtc(bout.date), now);
+  }
+  if (recordShowsAFight(fighter.record)) return 0.33;
+  return 0.5;
+}
+
+/** 0–1. Unknown result is 0.5. Unknown recency is estimated, not dropped. */
+export function formUnit(fighter: PickFighter, now: Date): number {
+  const result = resultUnit(resolveFightResult(fighter));
+  return clamp01(0.6 * result + 0.4 * estimatedRecency(fighter, now));
+}
+
+/** 0–1 points unit from rank when FantasyScore is empty. */
+export function imputedPointsUnit(rankingJson?: string | null): number {
+  const rank = rankValue(rankingJson);
+  if (!Number.isFinite(rank)) return AUTO_POINTS_UNRANKED;
+  if (rank <= 0) return AUTO_POINTS_CHAMPION;
+  if (rank >= 15) {
+    const extra = Math.min(rank - 15, 15) / 15;
+    return AUTO_POINTS_RANK_15 - (AUTO_POINTS_RANK_15 - AUTO_POINTS_UNRANKED) * extra;
+  }
+  return AUTO_POINTS_CHAMPION - ((AUTO_POINTS_CHAMPION - AUTO_POINTS_RANK_15) * rank) / 15;
+}
+
+function scalePoints(points: number): number {
+  return clamp01(points / AUTO_POINTS_CAP);
+}
+
+/** 0–1. No scored fights use the rank prior instead of 0. */
+export function pointsUnit(scores: PickScore[] | undefined, rankingJson?: string | null): number {
+  if (!scores || scores.length === 0) return imputedPointsUnit(rankingJson);
   const average = scores.reduce((sum, row) => sum + row.points, 0) / scores.length;
   const recent = [...scores].sort((a, b) => fightTime(b.date) - fightTime(a.date))[0]?.points ?? 0;
-  const mixed = AUTO_POINTS_AVG_SHARE * clamp01(average / AUTO_POINTS_CAP) + AUTO_POINTS_RECENT_SHARE * clamp01(recent / AUTO_POINTS_CAP);
+  const mixed = AUTO_POINTS_AVG_SHARE * scalePoints(average) + AUTO_POINTS_RECENT_SHARE * scalePoints(recent);
   return clamp01(mixed);
 }
 
-/** 0–1. Unknown opponents contribute nothing. */
-export function scheduleUnit(ranks: number[] | undefined): number {
+/** 0–1, or null when no opponent rank is known. */
+export function knownScheduleUnit(ranks: number[] | undefined): number | null {
   const known = (ranks ?? []).filter((rank) => Number.isFinite(rank) && rank >= 0 && rank < UNRANKED);
-  if (known.length === 0) return 0;
+  if (known.length === 0) return null;
   const quality = known.reduce((sum, rank) => sum + clamp01((15 - rank) / 15), 0) / known.length;
   return clamp01(quality);
 }
 
-/** 0 or 1. */
-export function upcomingUnit(nextBoutJson?: string | null): number {
-  if (!nextBoutJson) return 0;
-  try {
-    const parsed = JSON.parse(nextBoutJson) as { opponent?: unknown; event?: unknown; confirmed?: unknown };
-    if (parsed.confirmed === false) return 0;
-    if (typeof parsed.opponent === "string" && parsed.opponent.trim()) return 1;
-    if (typeof parsed.event === "string" && parsed.event.trim()) return 1;
-  } catch {
-    return 0;
-  }
-  return 0;
+/** Median known schedule in the pool. Empty pools use the neutral fallback. */
+export function scheduleMedian(fighters: PickFighter[]): number {
+  const known = fighters
+    .map((fighter) => knownScheduleUnit(fighter.opponentRanks))
+    .filter((unit): unit is number => unit != null)
+    .sort((a, b) => a - b);
+  if (known.length === 0) return AUTO_SCHEDULE_FALLBACK;
+  const mid = Math.floor(known.length / 2);
+  if (known.length % 2 === 1) return known[mid];
+  return (known[mid - 1] + known[mid]) / 2;
+}
+
+export function autoPickContext(fighters: PickFighter[]): AutoPickContext {
+  return { scheduleMedian: scheduleMedian(fighters) };
+}
+
+/** 0 or 1. A past date, a missing date, or an unconfirmed bout is 0. */
+export function upcomingUnit(nextBoutJson: string | null | undefined, now: Date): number {
+  const bout = parseNextBout(nextBoutJson);
+  if (!bout || bout.confirmed === false) return 0;
+  if (!bout.opponent && !bout.event) return 0;
+  if (!bout.date || !isIsoDate(bout.date)) return 0;
+  if (bout.date < losAngelesDateKey(now)) return 0;
+  return 1;
 }
 
 export type AutoPickParts = {
@@ -184,12 +305,13 @@ export type AutoPickParts = {
 };
 
 /** Weighted contributions. Each part is at most its weight. */
-export function autoPickParts(fighter: PickFighter, now: Date): AutoPickParts {
-  const points = pointsUnit(fighter.fantasyScores) * AUTO_WEIGHT_POINTS;
+export function autoPickParts(fighter: PickFighter, now: Date, context?: AutoPickContext): AutoPickParts {
+  const median = context?.scheduleMedian ?? AUTO_SCHEDULE_FALLBACK;
+  const points = pointsUnit(fighter.fantasyScores, fighter.rankingJson) * AUTO_WEIGHT_POINTS;
   const form = formUnit(fighter, now) * AUTO_WEIGHT_FORM;
-  const schedule = scheduleUnit(fighter.opponentRanks) * AUTO_WEIGHT_SCHEDULE;
+  const schedule = (knownScheduleUnit(fighter.opponentRanks) ?? median) * AUTO_WEIGHT_SCHEDULE;
   const rank = rankUnit(fighter.rankingJson) * AUTO_WEIGHT_RANK;
-  const upcoming = upcomingUnit(fighter.nextBoutJson) * AUTO_WEIGHT_UPCOMING;
+  const upcoming = upcomingUnit(fighter.nextBoutJson, now) * AUTO_WEIGHT_UPCOMING;
   const total = Math.round((points + form + schedule + rank + upcoming) * 1000) / 1000;
   return {
     points: Math.round(points * 1000) / 1000,
@@ -202,13 +324,18 @@ export function autoPickParts(fighter: PickFighter, now: Date): AutoPickParts {
 }
 
 /** Higher is a better auto-pick. */
-export function autoPickScore(fighter: PickFighter, now: Date): number {
-  return autoPickParts(fighter, now).total;
+export function autoPickScore(fighter: PickFighter, now: Date, context?: AutoPickContext): number {
+  return autoPickParts(fighter, now, context).total;
 }
 
 /** Negative when `a` should be drafted before `b`. */
-export function compareBestAvailable(a: PickFighter, b: PickFighter, now = new Date()): number {
-  const score = autoPickScore(b, now) - autoPickScore(a, now);
+export function compareBestAvailable(
+  a: PickFighter,
+  b: PickFighter,
+  now = new Date(),
+  context?: AutoPickContext,
+): number {
+  const score = autoPickScore(b, now, context) - autoPickScore(a, now, context);
   if (score !== 0) return score;
   const aTime = fightTime(a.lastFightDate);
   const bTime = fightTime(b.lastFightDate);
@@ -234,7 +361,8 @@ export function chooseAutoPick(args: {
   });
   if (eligible.length === 0) return null;
   const now = args.now ?? new Date();
-  const best = [...eligible].sort((a, b) => compareBestAvailable(a, b, now))[0];
+  const context = autoPickContext(args.fighters);
+  const best = [...eligible].sort((a, b) => compareBestAvailable(a, b, now, context))[0];
   if (!best) return null;
   if (positional.has(best.slotKey)) return { fighterId: best.id, slot: best.slotKey };
   if (!flexSlot) return null;
