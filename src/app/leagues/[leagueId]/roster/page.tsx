@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DraftReportCard } from "@/components/draft-report-card";
 import { TeamAvatar } from "@/components/team-avatar";
 import { requireUser } from "@/lib/auth";
+import { parseReportBody } from "@/lib/draft-report";
 import { prisma } from "@/lib/prisma";
 import { eventCountsForSeason } from "@/lib/season";
 import { ALL_SLOTS, SLOT_LABELS, type RosterSlotKey } from "@/lib/slots";
@@ -21,6 +23,10 @@ export default async function RosterPage({
     },
   });
   if (!membership) notFound();
+  const report = await prisma.draftReportCard.findUnique({
+    where: { leagueId_membershipId: { leagueId, membershipId: membership.id } },
+  });
+  const reportBody = report ? parseReportBody(report.bodyJson) : null;
 
   const bySlot = new Map(membership.roster.map((r) => [r.slot, r]));
   const fighterIds = membership.roster.map((r) => r.fighterId);
@@ -43,7 +49,9 @@ export default async function RosterPage({
     100;
 
   return (
-    <div className="rounded-md border border-line bg-panel p-5">
+    <div className="space-y-6">
+      {reportBody ? <DraftReportCard body={reportBody} /> : null}
+      <div className="rounded-md border border-line bg-panel p-5">
       <div className="mb-4 flex items-end justify-between gap-3">
         <div className="flex items-center gap-3">
           <TeamAvatar avatarUrl={membership.avatarUrl} name={membership.teamName} size="lg" />
@@ -80,6 +88,7 @@ export default async function RosterPage({
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

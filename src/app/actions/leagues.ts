@@ -168,6 +168,7 @@ export async function deleteLeagueAction(leagueId: string, confirmationName: str
       }
       await tx.draftPick.deleteMany({ where: { leagueId } });
       await tx.invite.deleteMany({ where: { leagueId } });
+      await tx.draftReportCard.deleteMany({ where: { leagueId } });
       await tx.membership.deleteMany({ where: { leagueId } });
       await tx.fighterSuggestion.deleteMany({ where: { leagueId } });
       await tx.league.delete({ where: { id: leagueId } });
