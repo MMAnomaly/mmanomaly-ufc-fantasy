@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { SESSION_COOKIE } from "./lib/auth-cookie";
 
-const PUBLIC_EXACT = new Set(["/", "/login", "/register", "/rules"]);
+const PUBLIC_EXACT = new Set(["/", "/login", "/register", "/rules", "/forgot-password", "/reset-password"]);
 
 function isPublic(pathname: string) {
   if (PUBLIC_EXACT.has(pathname)) return true;
