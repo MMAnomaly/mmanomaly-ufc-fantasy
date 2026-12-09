@@ -11,6 +11,7 @@ const TABS = [
   { href: "/pool", label: "Pool" },
   { href: "/draft", label: "Draft" },
   { href: "/roster", label: "My Team" },
+  { href: "/grades", label: "Draft grades" },
   { href: "/standings", label: "Standings" },
   { href: "/scoring", label: "Scoring" },
   { href: "/settings", label: "Settings" },

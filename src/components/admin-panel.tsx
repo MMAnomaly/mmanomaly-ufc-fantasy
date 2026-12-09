@@ -16,10 +16,27 @@ import {
   updateLeagueSettingsAction,
 } from "@/app/actions/leagues";
 import { forceAutoPickAction } from "@/app/actions/draft";
+import { emailReportCardsAction } from "@/app/actions/report-cards";
 import { MAX_TEAMS, MIN_TEAMS } from "@/lib/draft";
 import { Field, GhostButton, PrimaryButton } from "./ui";
 import { InviteLink } from "./invite-link";
 import { DraftOrderEditor } from "./draft-order";
+
+function gradeResult(result: {
+  error?: string;
+  created?: number;
+  sent?: number;
+  skipped?: number;
+  failed?: number;
+  alreadySent?: number;
+  mail?: string;
+}): string {
+  if (result.error) return result.error;
+  if (result.mail === "unset") {
+    return `Saved ${result.created ?? 0} new cards. Email is not configured, so nothing was sent.`;
+  }
+  return `Created ${result.created ?? 0}. Sent ${result.sent ?? 0}. Already sent ${result.alreadySent ?? 0}. Failed ${result.failed ?? 0}.`;
+}
 
 type Invite = { id: string; token: string; revoked: boolean; createdAt: string };
 type Team = {
@@ -57,6 +74,7 @@ export function AdminPanel({
   const [url, setUrl] = useState("");
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [gradeNote, setGradeNote] = useState<string | null>(null);
 
   const liveInvites = invites.filter((i) => !i.revoked);
 
@@ -198,6 +216,45 @@ export function AdminPanel({
         {draftError ? <p className="mt-3 text-sm text-blood">{draftError}</p> : null}
       </section>
 
+      {status === "IN_SEASON" ? (
+        <section className="rounded-md border border-line bg-panel p-5">
+          <h2 className="font-display text-2xl tracking-wide">Draft grades</h2>
+          <p className="mt-1 text-sm text-mist">
+            Builds any missing report cards, including a draft that finished before this update, then emails players who
+            have not been sent one. Re-send delivers the saved card again.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              className="rounded-sm bg-blood px-3 py-2 text-sm font-semibold text-white hover:bg-blood-dim disabled:opacity-50"
+              disabled={pending}
+              onClick={() =>
+                startTransition(async () => {
+                  const result = await emailReportCardsAction(leagueId, false);
+                  setGradeNote(gradeResult(result));
+                })
+              }
+              type="button"
+            >
+              Email report cards
+            </button>
+            <button
+              className="rounded-sm border border-line px-3 py-2 text-sm hover:border-amber hover:text-amber disabled:opacity-50"
+              disabled={pending}
+              onClick={() =>
+                startTransition(async () => {
+                  const result = await emailReportCardsAction(leagueId, true);
+                  setGradeNote(gradeResult(result));
+                })
+              }
+              type="button"
+            >
+              Re-send report cards
+            </button>
+          </div>
+          {gradeNote ? <p className="mt-3 text-sm text-mist">{gradeNote}</p> : null}
+        </section>
+      ) : null}
+
       <section className="rounded-md border border-line bg-panel p-5">
         <h2 className="font-display text-2xl tracking-wide">Scoring trigger</h2>
         <p className="mt-1 text-sm text-mist">
@@ -284,8 +341,8 @@ function DeleteLeague({ leagueId, leagueName }: { leagueId: string; leagueName: 
     <section className="rounded-md border border-blood/50 bg-panel p-5">
       <h2 className="font-display text-2xl tracking-wide text-blood">Danger zone</h2>
       <p className="mt-2 text-sm text-mist">
-        Deleting <span className="text-paper">{leagueName}</span> permanently removes its rosters, draft picks, memberships,
-        invites, and league settings. Fighter records, event scores, upcoming cards, and user accounts stay.
+        Deleting <span className="text-paper">{leagueName}</span> permanently removes its rosters, draft picks, draft grades,
+        memberships, invites, and league settings. Fighter records, event scores, upcoming cards, and user accounts stay.
       </p>
       <label className="mt-4 block space-y-1.5">
         <span className="text-xs uppercase tracking-[0.18em] text-mist">Type the league name to confirm</span>

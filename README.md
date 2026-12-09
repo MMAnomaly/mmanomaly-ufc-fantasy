@@ -44,9 +44,9 @@ First-time alternative (no migration history): `npx prisma db push && npm run db
 | `AUTH_SECRET` | JWT signing key (required, ≥16 chars). Generate: `openssl rand -base64 32` |
 | `APP_URL` | Public origin (invite/script URLs). Local: `http://localhost:3000` |
 | `CRON_SECRET` | Bearer token for `/api/jobs/sunday-score` and `/api/jobs/draft-tick`. Generate: `openssl rand -base64 32` |
-| `ADMIN_IMPORT_SECRET` | Bearer token for `POST /api/admin/import`, suggestions, and password-reset links. Same value on Vercel and the ops machine. Generate: `openssl rand -base64 32` |
-| `RESEND_API_KEY` | Optional. Resend API key for forgot-password email. Without it, the form still answers the same way and no message is sent |
-| `EMAIL_FROM` | Optional. Sender for that email, on a domain verified in Resend. Example: `MMAnomaly Fantasy <noreply@your-domain>` |
+| `ADMIN_IMPORT_SECRET` | Bearer token for `POST /api/admin/import`, suggestions, password-reset links, and `POST /api/admin/report-cards`. Same value on Vercel and the ops machine. Generate: `openssl rand -base64 32` |
+| `RESEND_API_KEY` | Resend API key for password-reset and draft-grade email. Without it, those messages are skipped and the app keeps working |
+| `EMAIL_FROM` | Sender on a domain verified in Resend. Example: `MMAnomaly Fantasy <fantasy@mail.mmanomaly.net>` |
 | `BLOB_READ_WRITE_TOKEN` | Optional. Stores uploaded team pictures in Vercel Blob. Without it, local dev writes `public/uploads/avatars` (gitignored). On Vercel without it, members paste a public image URL |
 | `SEED_DEMO` | If `true`, seed also creates demo users/league |
 
@@ -66,8 +66,8 @@ Do not commit real secrets. Copy `.env.example` and generate values locally / in
    | `DATABASE_URL` | Pooled URL. Vercel Postgres: `POSTGRES_PRISMA_URL` or `POSTGRES_URL`. Neon: the pooled (`-pooler`) URL |
    | `DIRECT_URL` | Direct / non-pooling URL. Vercel Postgres: `POSTGRES_URL_NON_POOLING`. Neon: the non-pooler URL. Same as `DATABASE_URL` if the host has no pooler |
    | `APP_URL` | `https://your-project.vercel.app` (or your custom domain). Password-reset links use this origin |
-   | `RESEND_API_KEY` | Optional. From [resend.com](https://resend.com). Forgot-password mail is skipped when this is unset |
-   | `EMAIL_FROM` | Optional. Sender on a domain you verified in Resend, for example `MMAnomaly Fantasy <noreply@your-domain>`. `onboarding@resend.dev` only delivers to the Resend account owner |
+| `RESEND_API_KEY` | From [resend.com](https://resend.com). Password-reset and draft-grade mail are skipped when this is unset |
+| `EMAIL_FROM` | Sender on a domain you verified in Resend, for example `MMAnomaly Fantasy <fantasy@mail.mmanomaly.net>` |
    | `BLOB_READ_WRITE_TOKEN` | Optional. Vercel project → Storage → Blob → copy the read/write token. Enables team picture uploads in production |
 
 4. **Deploy**. When `DATABASE_URL` is set, the Vercel build runs `prisma migrate deploy` before `next build`. That is how schema changes reach production: the ops machine cannot open Postgres on port 5432, and Vercel can. The command only applies migrations that are not already recorded. It does not seed and it does not delete scores. `DIRECT_URL` is the unpooled URL Prisma uses for migrate; if it is unset, the build uses `DATABASE_URL`. A local `npm run build` without `DATABASE_URL` skips migrate. If the database is unreachable, the production build fails instead of shipping a schema the app cannot read.
@@ -165,6 +165,21 @@ Only `active` fighters who are not already drafted are eligible. The best of tho
 curl -X POST "$APP_URL/api/jobs/draft-tick" \
   -H "Authorization: Bearer $CRON_SECRET"
 ```
+
+## Draft grades
+
+When the last pick moves a league to `IN_SEASON`, every team gets a report card. The grade uses that team's total and average auto-pick value, curved against the other teams and against an absolute baseline, on the scale `A+` through `F-`. Two similar teams are not forced into `A+` and `F-`. The card names a steal, a reach, one line per round, a strong class, a weak class, and a commissioner's note. The lines come from templates in `src/lib/draft-report-copy.ts` and are chosen with a stable hash of the league and team, so a re-render does not change the joke. Nothing calls an external model. The joke is about the roster.
+
+Cards are stored on `DraftReportCard` and shown on My Team and Draft grades. After the draft transaction commits, each player is emailed their own card through Resend (`RESEND_API_KEY` and `EMAIL_FROM`). If those are unset, the cards are still stored, `emailedAt` stays null, and the skip is logged. Sending claims a card before the request, so finishing the draft does not email twice. A failed send clears the claim. The commissioner can press **Email report cards** or **Re-send report cards** in Admin. The same work is available for a draft that finished before this shipped:
+
+```bash
+curl -X POST "$APP_URL/api/admin/report-cards" \
+  -H "Authorization: Bearer $ADMIN_IMPORT_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"leagueId":"LEAGUE_ID"}'
+```
+
+Omit `resend` to build missing cards and mail only the ones that have not gone out. `"resend": true` sends the saved cards again. A missing secret is 503. A bad token is 401. A league that is not in season is 409.
 
 ## Scoring
 
