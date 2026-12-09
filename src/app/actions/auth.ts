@@ -1,9 +1,12 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createSession, clearSession, hashPassword, requireUser, verifyPassword } from "@/lib/auth";
-import { validatePasswordChange } from "@/lib/password";
+import { validateNewPassword, validatePasswordChange } from "@/lib/password";
+import { clientIpFromForwarded } from "@/lib/password-reset";
+import { FORGOT_PASSWORD_MESSAGE, consumePasswordReset, requestPasswordReset } from "@/lib/password-reset-issue";
 import { prisma } from "@/lib/prisma";
 import { disambiguateTeamName, isTeamNameConflict, isTeamNameTaken, TEAM_NAME_TAKEN } from "@/lib/team-membership";
 
@@ -141,6 +144,26 @@ export async function changePasswordAction(_prev: unknown, formData: FormData) {
     data: { passwordHash: await hashPassword(parsed.newPassword) },
   });
   return { message: "Password updated." };
+}
+
+export async function forgotPasswordAction(_prev: unknown, formData: FormData) {
+  const email = String(formData.get("email") ?? "").trim();
+  if (!z.string().email().safeParse(email).success) return { message: FORGOT_PASSWORD_MESSAGE };
+  const ip = clientIpFromForwarded((await headers()).get("x-forwarded-for"));
+  const message = await requestPasswordReset(email, ip);
+  return { message };
+}
+
+export async function resetPasswordAction(_prev: unknown, formData: FormData) {
+  const parsed = validateNewPassword({
+    newPassword: String(formData.get("newPassword") ?? ""),
+    confirmPassword: String(formData.get("confirmPassword") ?? ""),
+  });
+  if (!parsed.ok) return { error: parsed.error };
+  const result = await consumePasswordReset(String(formData.get("token") ?? ""), parsed.newPassword);
+  if (!result.ok) return { error: result.error };
+  await createSession({ id: result.user.id, email: result.user.email, displayName: result.user.displayName });
+  redirect("/");
 }
 
 export async function logoutAction() {

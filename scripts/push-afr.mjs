@@ -9,6 +9,7 @@
  *   node scripts/push-afr.mjs --pool-plan <file> [--dry-run]
  *   node scripts/push-afr.mjs --suggestions-out <file>
  *   node scripts/push-afr.mjs --suggestions-in <file>
+ *   node scripts/push-afr.mjs --reset-link <email> --out <file>
  *
  * The cards folder must contain fighters_by_class.json and upcoming_card.json.
  * Optional released.json, cut.json, retired.json, inactive.json, and
@@ -19,6 +20,7 @@
  * Results files are posted oldest event date first. When both flags are
  * set, the card reload is posted first so new fighters exist before scoring.
  * Prints response bodies and never prints the secret.
+ * `--reset-link` writes the URL to `--out` and does not print it.
  */
 
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -39,7 +41,8 @@ function usage() {
   node scripts/push-afr.mjs --cards <folder> --results <file>...
   node scripts/push-afr.mjs --pool-plan <file> [--dry-run]
   node scripts/push-afr.mjs --suggestions-out <file>
-  node scripts/push-afr.mjs --suggestions-in <file>`);
+  node scripts/push-afr.mjs --suggestions-in <file>
+  node scripts/push-afr.mjs --reset-link <email> --out <file>`);
 }
 
 function parseArgs(argv) {
@@ -63,6 +66,10 @@ function parseArgs(argv) {
   let suggestionsOut = null;
   /** @type {string | null} */
   let suggestionsIn = null;
+  /** @type {string | null} */
+  let resetLink = null;
+  /** @type {string | null} */
+  let resetOut = null;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -99,17 +106,30 @@ function parseArgs(argv) {
       if (suggestionsIn) fail("--suggestions-in was given more than once");
       suggestionsIn = file;
       i += 1;
+    } else if (arg === "--reset-link") {
+      const email = argv[i + 1];
+      if (!email || email.startsWith("--")) fail("--reset-link requires an email");
+      if (resetLink) fail("--reset-link was given more than once");
+      resetLink = email;
+      i += 1;
+    } else if (arg === "--out") {
+      const file = argv[i + 1];
+      if (!file || file.startsWith("--")) fail("--out requires a file");
+      if (resetOut) fail("--out was given more than once");
+      resetOut = file;
+      i += 1;
     } else {
       fail(`Unknown argument ${arg}`);
     }
   }
 
   if (dryRun && !poolPlan) fail("--dry-run is only valid with --pool-plan");
-  if (!cardsFolder && resultFiles.length === 0 && !poolPlan && !suggestionsOut && !suggestionsIn) {
+  if ((resetLink && !resetOut) || (!resetLink && resetOut)) fail("--reset-link and --out are used together");
+  if (!cardsFolder && resultFiles.length === 0 && !poolPlan && !suggestionsOut && !suggestionsIn && !resetLink) {
     usage();
     process.exit(1);
   }
-  return { resultFiles, cardsFolder, poolPlan, dryRun, suggestionsOut, suggestionsIn };
+  return { resultFiles, cardsFolder, poolPlan, dryRun, suggestionsOut, suggestionsIn, resetLink, resetOut };
 }
 
 function readJson(file) {
@@ -235,8 +255,44 @@ async function postSuggestions(endpoint, secret, file) {
   if (!response.ok) process.exit(1);
 }
 
+async function requestResetLink(endpoint, secret, email, file) {
+  console.log(`POST password reset for ${email}`);
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({ email }),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    fail(`Request failed for ${email}: ${message}`);
+  }
+  const text = await response.text();
+  console.log(`HTTP ${response.status}`);
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    fail("Reset link response was not JSON");
+  }
+  if (!response.ok) {
+    const message = body && typeof body.error === "string" ? body.error : "Reset link request failed";
+    fail(message);
+  }
+  const url = body && typeof body.url === "string" ? body.url : "";
+  if (!url.startsWith("http://") && !url.startsWith("https://")) fail("Reset link response did not include a URL");
+  writeFileSync(file, `${url}\n`, { mode: 0o600 });
+  console.log(`Wrote reset link to ${file}`);
+}
+
 async function main() {
-  const { resultFiles, cardsFolder, poolPlan, dryRun, suggestionsOut, suggestionsIn } = parseArgs(process.argv.slice(2));
+  const { resultFiles, cardsFolder, poolPlan, dryRun, suggestionsOut, suggestionsIn, resetLink, resetOut } = parseArgs(
+    process.argv.slice(2),
+  );
 
   const appUrl = process.env.APP_URL;
   const secret = process.env.ADMIN_IMPORT_SECRET;
@@ -274,6 +330,15 @@ async function main() {
     }
     if (suggestionsOut) await fetchSuggestions(suggestionsEndpoint, secret, suggestionsOut);
     if (suggestionsIn) await postSuggestions(suggestionsEndpoint, secret, suggestionsIn);
+  }
+  if (resetLink && resetOut) {
+    let resetEndpoint;
+    try {
+      resetEndpoint = new URL("/api/admin/password-reset", appUrl).toString();
+    } catch {
+      fail("APP_URL must be an absolute URL");
+    }
+    await requestResetLink(resetEndpoint, secret, resetLink, resetOut);
   }
 }
 

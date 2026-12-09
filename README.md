@@ -44,7 +44,9 @@ First-time alternative (no migration history): `npx prisma db push && npm run db
 | `AUTH_SECRET` | JWT signing key (required, ≥16 chars). Generate: `openssl rand -base64 32` |
 | `APP_URL` | Public origin (invite/script URLs). Local: `http://localhost:3000` |
 | `CRON_SECRET` | Bearer token for `/api/jobs/sunday-score` and `/api/jobs/draft-tick`. Generate: `openssl rand -base64 32` |
-| `ADMIN_IMPORT_SECRET` | Bearer token for `POST /api/admin/import`. Same value on Vercel and the ops machine. Generate: `openssl rand -base64 32` |
+| `ADMIN_IMPORT_SECRET` | Bearer token for `POST /api/admin/import`, suggestions, and password-reset links. Same value on Vercel and the ops machine. Generate: `openssl rand -base64 32` |
+| `RESEND_API_KEY` | Optional. Resend API key for forgot-password email. Without it, the form still answers the same way and no message is sent |
+| `EMAIL_FROM` | Optional. Sender for that email, on a domain verified in Resend. Example: `MMAnomaly Fantasy <noreply@your-domain>` |
 | `BLOB_READ_WRITE_TOKEN` | Optional. Stores uploaded team pictures in Vercel Blob. Without it, local dev writes `public/uploads/avatars` (gitignored). On Vercel without it, members paste a public image URL |
 | `SEED_DEMO` | If `true`, seed also creates demo users/league |
 
@@ -63,7 +65,9 @@ Do not commit real secrets. Copy `.env.example` and generate values locally / in
    | `ADMIN_IMPORT_SECRET` | `openssl rand -base64 32`. Ops sends this as `Authorization: Bearer <ADMIN_IMPORT_SECRET>` to `POST /api/admin/import` |
    | `DATABASE_URL` | Pooled URL. Vercel Postgres: `POSTGRES_PRISMA_URL` or `POSTGRES_URL`. Neon: the pooled (`-pooler`) URL |
    | `DIRECT_URL` | Direct / non-pooling URL. Vercel Postgres: `POSTGRES_URL_NON_POOLING`. Neon: the non-pooler URL. Same as `DATABASE_URL` if the host has no pooler |
-   | `APP_URL` | `https://your-project.vercel.app` (or your custom domain) |
+   | `APP_URL` | `https://your-project.vercel.app` (or your custom domain). Password-reset links use this origin |
+   | `RESEND_API_KEY` | Optional. From [resend.com](https://resend.com). Forgot-password mail is skipped when this is unset |
+   | `EMAIL_FROM` | Optional. Sender on a domain you verified in Resend, for example `MMAnomaly Fantasy <noreply@your-domain>`. `onboarding@resend.dev` only delivers to the Resend account owner |
    | `BLOB_READ_WRITE_TOKEN` | Optional. Vercel project → Storage → Blob → copy the read/write token. Enables team picture uploads in production |
 
 4. **Deploy**. When `DATABASE_URL` is set, the Vercel build runs `prisma migrate deploy` before `next build`. That is how schema changes reach production: the ops machine cannot open Postgres on port 5432, and Vercel can. The command only applies migrations that are not already recorded. It does not seed and it does not delete scores. `DIRECT_URL` is the unpooled URL Prisma uses for migrate; if it is unset, the build uses `DATABASE_URL`. A local `npm run build` without `DATABASE_URL` skips migrate. If the database is unreachable, the production build fails instead of shipping a schema the app cannot read.
@@ -115,7 +119,7 @@ Hobby cron jobs run at most once per day (this weekly job is within that limit) 
 4. **Admin**: randomize snake order, then Up/Down to pin last season’s winner at 1. Start the draft when at least 2 teams have joined. The commissioner can delete the league from Admin → Danger zone. That removes the league, memberships, roster slots, draft picks, and invites. Fighters, events, scores, upcoming cards, and user accounts stay.
 5. **Pool** (`/leagues/[id]/pool`) lists every active fighter the draft can select, before and during the draft. Search, class, and available-only filters stay in the browser. **Draft**: on your turn pick **one fighter** into **any open slot**. Flex can be any class. No fighter may be drafted twice. When the server clock hits 0:00, the best eligible fighter is autodrafted (see below). Commissioner can pause, resume, reorder the snake, or force auto-pick.
 6. **Standings** show who on each roster is booked for the upcoming card, then season totals, last-event delta, and roster breakdown (zeros until a scoring job runs).
-7. **Account & team** (`/leagues/[id]/settings`, or the Settings tab) lets a member rename their own team, set a display picture, and change their password. Commissioners do not edit other teams. The name is trimmed, 2–32 characters, and unique in the league ignoring case. The picture is optional: JPEG, PNG, or WebP up to 2MB, shown in a circle (initials if unset). Password change asks for the current password and a confirmation; the new password must be at least 8 characters, the same rule as registration. There is no email reset in v1. The password is the account login, shared across leagues.
+7. **Account & team** (`/leagues/[id]/settings`, or the Settings tab) lets a member rename their own team, set a display picture, and change their password. Commissioners do not edit other teams. The name is trimmed, 2–32 characters, and unique in the league ignoring case. The picture is optional: JPEG, PNG, or WebP up to 2MB, shown in a circle (initials if unset). Password change asks for the current password and a confirmation; the new password must be at least 8 characters, the same rule as registration. **Forgot password** on the login page emails a one-time link that expires in one hour. The password is the account login, shared across leagues.
 
 ## Team pictures
 
@@ -259,9 +263,12 @@ League members suggest a missing fighter from the Pool tab. A suggestion is not 
 ```bash
 node scripts/push-afr.mjs --suggestions-out pending.json
 node scripts/push-afr.mjs --suggestions-in resolutions.json
+node scripts/push-afr.mjs --reset-link someone@example.com --out reset-link.txt
 ```
 
-`--suggestions-out` writes the GET body to that file. `--suggestions-in` posts a `{ resolutions }` object, or a bare array of resolutions. The script prints status codes and response bodies and does not print the secret.
+`--reset-link` calls `POST /api/admin/password-reset` with `{ "email" }` and the same bearer token. The response is `{ "ok": true, "url", "expiresInSeconds": 3600 }`. The script writes that URL to `--out` and does not print it. The URL is a one-time page where that person chooses a new password. The endpoint does not set or return a password. A missing account is 404. `APP_URL` on the deployment must be the public origin so the link is absolute.
+
+`--suggestions-out` writes the GET body to that file. `--suggestions-in` posts a `{ resolutions }` object, or a bare array of resolutions. Those suggestion calls print status codes and response bodies. The reset link is the exception: it is written to the file and not printed. The script does not print the secret.
 
 ### Removal signal
 

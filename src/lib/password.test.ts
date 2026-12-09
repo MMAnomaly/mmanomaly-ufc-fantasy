@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { validatePasswordChange } from "./password";
+import { validateNewPassword, validatePasswordChange } from "./password";
 
 describe("password change", () => {
   it("accepts a new password of at least 8 characters that matches the confirmation", () => {
@@ -34,6 +34,13 @@ describe("password change", () => {
     });
     assert.equal(mismatch.ok, false);
     if (!mismatch.ok) assert.match(mismatch.error, /do not match/);
+  });
+
+  it("checks a reset password without the current one", () => {
+    const ok = validateNewPassword({ newPassword: "draftready2", confirmPassword: "draftready2" });
+    assert.equal(ok.ok, true);
+    const short = validateNewPassword({ newPassword: "short", confirmPassword: "short" });
+    assert.equal(short.ok, false);
   });
 
   it("does not trim passwords", () => {
