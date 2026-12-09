@@ -113,6 +113,17 @@ export function chooseAutoPick(args: {
   return { fighterId: best.id, slot: flexSlot };
 }
 
+/** A manual draft belongs to the user on the clock. Commissioner skip is a separate auto-pick. */
+export function manualPickTurn(args: {
+  userId: string;
+  onTheClockUserId: string | null;
+}): { ok: true } | { ok: false; reason: string } {
+  if (!args.onTheClockUserId || args.userId !== args.onTheClockUserId) {
+    return { ok: false, reason: "It is not your turn." };
+  }
+  return { ok: true };
+}
+
 export function evaluateCommittedPick(
   draft: DraftSnapshot,
   args: {

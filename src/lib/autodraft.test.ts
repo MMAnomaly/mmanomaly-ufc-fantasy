@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   chooseAutoPick,
   commitEvaluatedPick,
+  manualPickTurn,
   prepareAutoPick,
   type DraftSnapshot,
   type PickFighter,
@@ -250,6 +251,47 @@ describe("autopick eligibility", () => {
     });
     assert.equal(result.ok, false);
     if (!result.ok) assert.equal(result.reason, "That fighter is already drafted.");
+  });
+});
+
+describe("whose turn it is", () => {
+  it("rejects a commissioner pick on another team's turn", () => {
+    const commissioner = manualPickTurn({ userId: "olin", onTheClockUserId: "pipp" });
+    assert.equal(commissioner.ok, false);
+    if (!commissioner.ok) assert.equal(commissioner.reason, "It is not your turn.");
+  });
+
+  it("accepts the on-the-clock pick and still auto-picks that team", () => {
+    const turn = manualPickTurn({ userId: "pipp", onTheClockUserId: "pipp" });
+    assert.equal(turn.ok, true);
+
+    const now = new Date("2026-09-21T20:03:00.000Z");
+    const draft = snapshot({
+      currentPickIndex: 1,
+      teamCount: 2,
+      onTheClockMembershipId: "pipp-team",
+      onTheClockDraftPosition: 2,
+      pickDeadline: new Date("2026-09-21T20:00:00.000Z"),
+    });
+    const manual = commitEvaluatedPick(draft, {
+      now,
+      expectedIndex: 1,
+      membershipId: "pipp-team",
+      membershipDraftPosition: 2,
+      fighter: pool[1]!,
+      slot: "MEN_FLYWEIGHT",
+      autoPick: false,
+      requireExpired: false,
+    });
+    assert.equal(manual.ok, true);
+    if (manual.ok) assert.equal(manual.draft.currentPickIndex, 2);
+
+    const forced = prepareAutoPick(draft, pool, now);
+    assert.equal(forced.action, "pick");
+    if (forced.action === "pick") {
+      assert.equal(forced.membershipId, "pipp-team");
+      assert.equal(forced.pickNumber, 2);
+    }
   });
 });
 

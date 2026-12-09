@@ -2,7 +2,7 @@ import "server-only";
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { evaluateCommittedPick, prepareAutoPick, type PickFighter } from "./autodraft";
+import { evaluateCommittedPick, manualPickTurn, prepareAutoPick, type PickFighter } from "./autodraft";
 import {
   eligibleSlotsForFighter,
   firstEligibleSlot,
@@ -182,9 +182,8 @@ export async function makeManualPick(args: {
   if (league.status !== "DRAFTING") throw new DraftError("Draft is not live.");
   const clock = onTheClock(league);
   if (!clock) throw new DraftError("Draft is complete.");
-  if (clock.userId !== args.userId && league.commissionerId !== args.userId) {
-    throw new DraftError("It is not your turn.");
-  }
+  const turn = manualPickTurn({ userId: args.userId, onTheClockUserId: clock.userId });
+  if (!turn.ok) throw new DraftError(turn.reason);
   await applyPick({
     leagueId: args.leagueId,
     membershipId: clock.id,

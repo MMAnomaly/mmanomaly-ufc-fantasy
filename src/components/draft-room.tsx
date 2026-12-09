@@ -116,18 +116,27 @@ export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: Dr
       const next = (await res.json()) as DraftState;
       if (!cancelled) setState(next);
     }
+    function onVisible() {
+      if (document.visibilityState === "visible") void pull();
+    }
     if (clockExpired) void pull();
     const id = setInterval(pull, clockExpired ? 1000 : 2000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onVisible);
+    window.addEventListener("focus", onVisible);
     return () => {
       cancelled = true;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onVisible);
+      window.removeEventListener("focus", onVisible);
     };
   }, [leagueId, clockExpired]);
 
   const openSlots = state.onTheClock?.openSlots ?? [];
   const activeSlot = openSlots.includes(slot) ? slot : (openSlots[0] ?? "");
 
-  const canPick = state.league.status === "DRAFTING" && Boolean(state.onTheClock?.isYou || state.league.isCommissioner);
+  const canPick = state.league.status === "DRAFTING" && Boolean(state.onTheClock?.isYou);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -184,7 +193,9 @@ export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: Dr
               {state.onTheClock && state.league.status === "DRAFTING" && (
                 <p className="text-sm text-mist">
                   Pick {state.league.currentPickIndex + 1} of {state.league.totalPicks}
-                  {state.onTheClock.isYou ? " — your board, your call." : ` — ${state.onTheClock.displayName}`}
+                  {state.onTheClock.isYou
+                    ? " — your board, your call."
+                    : ` — ${state.onTheClock.teamName} is on the clock`}
                 </p>
               )}
             </div>
@@ -283,6 +294,15 @@ export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: Dr
           </div>
         )}
 
+        {state.league.status === "DRAFTING" && !canPick && state.onTheClock ? (
+          <div className="rounded-md border border-line bg-panel p-5">
+            <p className="font-display text-2xl tracking-wide">{state.onTheClock.teamName} is on the clock</p>
+            <p className="mt-1 text-sm text-mist">
+              Only that team can draft this turn. Your Draft buttons turn on when it is your pick.
+            </p>
+          </div>
+        ) : null}
+
         {state.league.status !== "DRAFTING" && (
           <div className="rounded-md border border-line bg-panel p-5 text-sm text-mist">
             {state.league.status === "SETUP" && "Commissioner has not started the draft."}
@@ -338,9 +358,9 @@ export function DraftRoom({ leagueId, initial }: { leagueId: string; initial: Dr
             ))}
           </ol>
         </div>
-        {!canPick && state.league.status === "DRAFTING" && (
-          <p className="text-xs text-mist">Waiting on the clock. Board refreshes automatically.</p>
-        )}
+        {!canPick && state.league.status === "DRAFTING" && state.onTheClock ? (
+          <p className="text-xs text-mist">{state.onTheClock.teamName} is on the clock. This board refreshes on its own.</p>
+        ) : null}
       </aside>
     </div>
   );
