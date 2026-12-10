@@ -334,7 +334,13 @@ export function selectRosterFacts(picks: ReportPickInput[]): RosterFact[] {
       score: 100 + champions.length * 5,
       vars: {
         names: joinNames(names),
-        beltClause: names.length === 1 ? `${names[0]} holds a belt` : `${joinNames(names)} hold belts`,
+        leadName: names[0],
+        beltClause:
+          names.length === 1
+            ? `${names[0]} is listed as champion`
+            : names.length === 2
+              ? `${names[0]} and ${names[1]} are listed as champion`
+              : `${names[0]} is listed as champion, and so are ${joinNames(names.slice(1))}`,
       },
     });
   }
@@ -352,7 +358,13 @@ export function selectRosterFacts(picks: ReportPickInput[]): RosterFact[] {
       score: 80 + top5.length * 4,
       vars: {
         names: joinNames(names),
-        topClause: names.length === 1 ? `${names[0]} is ranked in the top five` : `${joinNames(names)} are ranked in the top five`,
+        leadName: names[0],
+        topClause:
+          names.length === 1
+            ? `${names[0]} gives them one top-five name`
+            : names.length === 2
+              ? `${names[0]} gives them one top-five name, and ${names[1]} sits there too`
+              : `${names[0]} gives them one top-five name, and ${joinNames(names.slice(1))} sit there too`,
       },
     });
   }
@@ -384,7 +396,22 @@ export function selectRosterFacts(picks: ReportPickInput[]): RosterFact[] {
     const many = unbooked >= Math.max(2, Math.ceil(picks.length / 2));
     let score = many ? 74 : unbooked >= 2 ? 48 : 24;
     if (notable) score -= 18;
-    if (score > 0) facts.push({ kind: "unbooked", score, vars: { unbookedCount: countNoun(unbooked, "fighter") } });
+    if (score > 0) {
+      const waiting = picks.filter((pick) => !pick.booked).sort(byBoardOrder)[0];
+      const count = countNoun(unbooked, "fighter");
+      facts.push({
+        kind: "unbooked",
+        score,
+        vars: {
+          unbookedCount: count,
+          unbookedName: waiting?.fighterName ?? "",
+          unbookedClause:
+            unbooked === 1
+              ? `${waiting?.fighterName ?? "One fighter"} is still waiting on a contract`
+              : `${count} are still waiting on a contract, including ${waiting?.fighterName ?? "one"}`,
+        },
+      });
+    }
   }
   const biggest = [...picks].sort(byBoardOrder)[0];
   const alreadyNamed =
@@ -411,6 +438,7 @@ export function selectRosterFacts(picks: ReportPickInput[]): RosterFact[] {
         vars: {
           majority: menLead ? "men" : "women",
           majorityLabel: menLead ? "men's" : "women's",
+          thinSide: menLead ? "women's" : "men's",
           majorityCount: String(majorityCount),
           rosterCount: String(picks.length),
         },
@@ -418,6 +446,18 @@ export function selectRosterFacts(picks: ReportPickInput[]): RosterFact[] {
     }
   }
   return facts.sort((a, b) => b.score - a.score || a.kind.localeCompare(b.kind)).slice(0, 2);
+}
+
+function capTeamMentions(first: string, second: string, team: string): [string, string] {
+  if (!team) return [first, second];
+  let seen = 0;
+  const swap = (text: string) =>
+    text.replaceAll(team, () => {
+      seen += 1;
+      return seen <= 2 ? team : "\u0000";
+    });
+  const restore = (text: string) => capitalizeSentences(text.replaceAll("\u0000", "this squad"));
+  return [restore(swap(first)), restore(swap(second))];
 }
 
 function takeLine(seed: string, pool: string, lines: readonly string[], used: Set<string>): string {
@@ -504,6 +544,7 @@ export function buildLeagueReports(args: {
     const best = ranked[0];
     const worst = ranked[ranked.length - 1] ?? best;
     const bestIsValue = Boolean(best && best.pickNumber > best.valueRank);
+    const worstIsReach = Boolean(worst && worst.pickNumber < worst.valueRank);
     const samePick = Boolean(best && worst && best.pickNumber === worst.pickNumber);
     const facts = selectRosterFacts(picks);
     const lead = facts[0];
@@ -537,18 +578,17 @@ export function buildLeagueReports(args: {
       usedLines,
     );
     const worstLine = samePick ? "" : takeLine(seed, `${band}:worst`, phrases.worst, usedLines);
-    const tieLine = samePick ? "" : takeLine(seed, `${band}:tie:${bestIsValue ? "value" : "reach"}`, bestIsValue ? phrases.tieValue : phrases.tieReach, usedLines);
-    const paragraphOne = [thesis, supportLine, projection]
+    const tiePool = !bestIsValue ? phrases.tieReach : worstIsReach ? phrases.tieValue : phrases.tieBoth;
+    const tieLine = samePick ? "" : takeLine(seed, `${band}:tie:${bestIsValue ? (worstIsReach ? "value" : "both") : "reach"}`, tiePool, usedLines);
+    const filled = (line: string, extra?: Record<string, string>) => capitalizeSentences(fill(line, { ...common, ...extra }));
+    const paragraphOne = [filled(thesis, lead?.vars), supportLine ? filled(supportLine, support?.vars) : "", filled(projection)]
       .filter(Boolean)
-      .map((line) => capitalizeSentences(fill(line, { ...common, ...lead?.vars, ...(line === supportLine ? support?.vars : {}) })))
       .join(" ");
-    const paragraphTwo = [bestLine, worstLine, tieLine]
-      .filter(Boolean)
-      .map((line) => capitalizeSentences(fill(line, common)))
-      .join(" ");
+    const paragraphTwo = [filled(bestLine), worstLine ? filled(worstLine) : "", tieLine ? filled(tieLine) : ""].filter(Boolean).join(" ");
+    const recap = capTeamMentions(paragraphOne, paragraphTwo, team.teamName);
     copyByTeam.set(team.membershipId, {
       headline: capitalizeSentences(fill(headlineLine, { ...common, ...lead?.vars })),
-      recap: [paragraphOne, paragraphTwo],
+      recap,
     });
   }
 

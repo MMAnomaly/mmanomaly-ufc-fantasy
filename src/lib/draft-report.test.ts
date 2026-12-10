@@ -128,10 +128,12 @@ describe("draft grade copy", () => {
     assert.match(card.recap[1], /4/);
     assert.match(card.recap[1], /Early Reach/);
     assert.match(card.recap[1], /40/);
-    assert.match(card.recap[0], /Main Event Inc/);
     assert.match(card.recap[0], /Late Steal/);
+    assert.match(card.recap[0], /listed as champion/);
+    assert.ok(card.recap.join(" ").split("Main Event Inc").length - 1 <= 2);
+    assert.doesNotMatch(card.recap.join(" "), /(?:for|on) Main Event Inc[.!]?/);
     assert.match(card.recap[0], /waiting/);
-    assert.match(card.recap[0], /projection|forecast/i);
+    assert.match(card.recap[0], /projected/i);
     assert.match(card.headline, /Late Steal/);
     assert.doesNotMatch(card.recap.join(" "), /vacation|bye|stool/i);
     assert.equal(card.recap[1].includes(card.bestPick.line), false);
@@ -278,6 +280,9 @@ describe("draft grade copy", () => {
       event: "UFC 324",
       valueRank: "3",
       unbookedCount: "one fighter",
+      unbookedClause: "Early Reach is still waiting on a contract",
+      leadName: "Tom Aspinall",
+      thinSide: "women's",
       majority: "men",
       majorityLabel: "men's",
       majorityCount: "11",
