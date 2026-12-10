@@ -100,3 +100,14 @@ export function classKeyToSlot(classKey: string): PositionalSlot | null {
   }
   return null;
 }
+
+/** Human slot name. Men's divisions drop the "Men's" prefix, so MEN_BANTAMWEIGHT is "Bantamweight". */
+export function rosterSlotLabel(slot: string): string {
+  if (isRosterSlot(slot)) {
+    const classKey = (Object.entries(CLASS_TO_SLOT) as [ClassKey, string][]).find(([, value]) => value === slot)?.[0];
+    if (classKey) return CLASS_LABELS[classKey];
+    return SLOT_LABELS[slot];
+  }
+  if (slot in CLASS_LABELS) return CLASS_LABELS[slot as ClassKey];
+  return "Open";
+}

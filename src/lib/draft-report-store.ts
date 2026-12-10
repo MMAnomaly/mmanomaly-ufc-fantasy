@@ -21,7 +21,7 @@ import {
 } from "./draft-report";
 import { cardMessage, deliverReportCards, type DeliveryResult } from "./draft-report-send";
 import { resendConfig, sendMail } from "./mail";
-import { seasonFightPoints } from "./season";
+import { latestFightPoints, seasonFightPoints } from "./season";
 import { ROSTER_SIZE } from "./slots";
 import { tapologyProfileHref } from "./tapology";
 import { losAngelesDateKey, parseNextBout } from "./upcoming-card";
@@ -65,9 +65,7 @@ function divisionRankLabel(rankingJson: string | null): string {
 }
 
 function latestPoints(rows: ScoreRow[]): number | null {
-  if (rows.length === 0) return null;
-  const latest = [...rows].sort((a, b) => b.event.date.getTime() - a.event.date.getTime())[0];
-  return Math.round(latest.points * 100) / 100;
+  return latestFightPoints(rows.map((row) => ({ points: row.points, event: { ...row.event, fightCount: row.event._count.fights } })));
 }
 
 function seasonPoints(rows: ScoreRow[], start: Date | null, end: Date | null): number | null {
@@ -251,6 +249,7 @@ async function loadLeagueReports(leagueId: string, gradeOverrides?: Record<strin
     ok: true as const,
     reports: buildLeagueReports({
       leagueId,
+      leagueName: league.name,
       teamCount: league.memberships.length,
       teams,
       picks,

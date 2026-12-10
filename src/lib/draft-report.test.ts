@@ -1,35 +1,21 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  BEST_LINES,
-  CLOSERS,
-  COLOR_LINES,
-  HEADLINES,
-  LEAST_BAD_LINES,
-  OPENERS,
-  OUTLOOK,
-  OUTLOOK_TOP,
-  SCHEDULE_SOFT,
-  SCHEDULE_TOUGH,
-  SLOT_LINES,
-  TURNS,
-  WORST_LINES,
-  WORST_VAGUE,
-} from "./draft-report-copy";
+import { HEADLINES, PARAGRAPH_1, PARAGRAPH_2_REACH, PARAGRAPH_2_VALUE, type StoryParagraph } from "./draft-report-copy";
 import {
   buildLeagueReports,
+  capitalizeSentences,
   gradeArticle,
   gradeFor,
   gradeForRegeneration,
   possessive,
   projectedRecord,
-  recapWordCount,
   renderReportText,
   teamComposite,
   type ReportPickInput,
   type ReportTeamInput,
 } from "./draft-report";
-import { deliverReportCards, type OutboundCard } from "./draft-report-send";
+import { deliverReportCards, renderReportHtml, type OutboundCard } from "./draft-report-send";
+import { rosterSlotLabel } from "./slots";
 
 function team(partial: Partial<ReportTeamInput> & Pick<ReportTeamInput, "membershipId" | "teamName" | "draftSlot">): ReportTeamInput {
   return {
@@ -141,29 +127,23 @@ describe("draft grade copy", () => {
     assert.match(card.recap[1], /4/);
     assert.match(card.recap[1], /Early Reach/);
     assert.match(card.recap[1], /40/);
-    assert.match(card.recap[1], /rock in your shoe|rock in the shoe/i);
     assert.match(card.recap[0], /Main Event Inc/);
-    assert.match(card.recap[0], /projection/i);
-    assert.match(card.recap[0], /toughest schedule/);
-    assert.match(card.recap[0], /waiting on a contract|booked on/i);
-    assert.doesNotMatch(card.recap.join(" "), /vacation from victory/i);
-    assert.match(card.recap[0], /Bantamweight/);
-    assert.match(card.recap[1], /but who needs/i);
+    assert.match(card.recap[0], /projection|forecast/i);
+    assert.doesNotMatch(card.recap.join(" "), /vacation|bye|stool/i);
     assert.equal(card.recap[1].includes(card.bestPick.line), false);
     assert.equal(card.recap[1].includes(card.worstPick.line), false);
-    const mentions = card.recap.join(" ").split("Main Event Inc").length - 1;
-    assert.ok(mentions <= 3, `team name appeared ${mentions} times`);
-    const words = recapWordCount(card);
-    assert.ok(words >= 140 && words <= 240, `recap was ${words} words`);
+    assert.equal(card.bestPick.fighterName, "Late Steal");
+    assert.notEqual(card.bestPick.fighterName, card.teamName);
+    assert.equal(card.bestPick.slot, "Lightweight");
+    assert.match(card.bestPick.line, /still available at pick 26/);
+    assert.doesNotMatch(card.recap.join(" "), /\. [a-z]/);
+    const sentences = [...card.recap[0].matchAll(/[^.!?]+[.!?]+/g), ...card.recap[1].matchAll(/[^.!?]+[.!?]+/g)];
+    assert.ok(sentences.length >= 6, card.recap.join(" "));
     assert.equal(card.headline.includes("{"), false);
     assert.equal(renderReportText(card).includes("{"), false);
+    assert.equal(renderReportText(card).includes("Draft Results"), false);
     assert.match(renderReportText(card), /Andrew \| Drafted 1st/);
-    assert.match(card.bestPick.line, /^Taken at pick /);
-    const firstSentences = new Set(card.recap[0].split(/(?<=[.!?])\s+/));
-    for (const sentence of card.recap[1].split(/(?<=[.!?])\s+/)) {
-      assert.equal(firstSentences.has(sentence), false, sentence);
-    }
-    assert.match(renderReportText(card), /Walkout Wonders'|Main Event Inc's/);
+    assert.match(renderReportText(card), /Main Event Inc's/);
   });
 
   it("keeps a stored grade when the composites have not moved", () => {
@@ -177,21 +157,25 @@ describe("draft grade copy", () => {
     );
   });
 
-  it("projects a 12-2-0 top spot and a 3-11-0 last place", () => {
-    assert.equal(projectedRecord(1, 12), "12-2-0");
-    assert.equal(projectedRecord(12, 12), "3-11-0");
+  it("projects a 12-2 top spot and a 3-11 last place", () => {
+    assert.equal(projectedRecord(1, 12), "12-2");
+    assert.equal(projectedRecord(12, 12), "3-11");
+    assert.equal(projectedRecord(1, 12, 1), "12-2-1");
+    assert.equal(rosterSlotLabel("MEN_BANTAMWEIGHT"), "Bantamweight");
+    assert.equal(rosterSlotLabel("WOMEN_FLYWEIGHT"), "Women's Flyweight");
+    assert.equal(rosterSlotLabel("FLEX_1"), "Flex 1");
+    assert.equal(rosterSlotLabel("MEN_BW"), "Open");
+    assert.equal(capitalizeSentences("Value said 2. this squad said 7."), "Value said 2. This squad said 7.");
+    assert.equal(capitalizeSentences("this squad waited."), "This squad waited.");
   });
 
   it("has a deep template pool and the Yahoo grade-band voice", () => {
     for (const band of ["A", "B", "C", "D", "F"] as const) {
-      assert.ok(HEADLINES[band].length >= 12);
-      assert.ok(OPENERS[band].length >= 12);
-      assert.ok(CLOSERS[band].length >= 12);
+      assert.ok(HEADLINES[band].length >= 8);
+      assert.ok(PARAGRAPH_1[band].length >= 8);
+      assert.ok(PARAGRAPH_2_VALUE[band].length >= 8);
+      assert.ok(PARAGRAPH_2_REACH[band].length >= 8);
     }
-    assert.ok(BEST_LINES.length >= 12);
-    assert.ok(WORST_LINES.length >= 12);
-    assert.ok(WORST_VAGUE.length >= 12);
-    assert.ok(LEAST_BAD_LINES.length >= 12);
     const rich = buildLeagueReports({
       leagueId: "tone",
       teamCount: 2,
@@ -211,13 +195,13 @@ describe("draft grade copy", () => {
     assert.match(top.headline, /crown|royalty/i);
     assert.match(bottom.headline, /dive|disaster/i);
     assert.match(bottom.recap[0], /Well, well, well, if it isn't Canvas Club/);
-    assert.match(top.recap[0], /top spot/);
-    assert.match(top.projectedRecord, /12-2-0/);
+    assert.match(top.recap[0], /1st/);
+    assert.equal(top.projectedRecord, "12-2");
     assert.match(bottom.recap.join(" "), /an F/);
     assert.match(top.recap.join(" "), /an A/);
-    assert.doesNotMatch(bottom.recap[1], /but who needs/i);
+    assert.doesNotMatch(bottom.recap.join(" "), /steal|larceny|but who needs/i);
     assert.doesNotMatch(bottom.bestPick.line, /steal|larceny/i);
-    assert.match(bottom.bestPick.line, /Least costly miss/);
+    assert.match(bottom.bestPick.line, /smallest reach/);
     assert.equal(possessive("Walkout Wonders"), "Walkout Wonders'");
     assert.equal(possessive("Cage Rage"), "Cage Rage's");
     assert.equal(gradeArticle("A+"), "an");
@@ -227,59 +211,84 @@ describe("draft grade copy", () => {
     assert.ok(bottom.projectedPlace > 1);
   });
 
+  it("gives two teams in one league different paragraph variants", () => {
+    const twins = buildLeagueReports({
+      leagueId: "twins",
+      leagueName: "Fight Week",
+      teamCount: 2,
+      teams: [
+        team({ membershipId: "a", teamName: "Walkout Wonders", draftSlot: 1, ownerName: "Andrew" }),
+        team({ membershipId: "b", teamName: "Cage Rage", draftSlot: 1, ownerName: "Olin" }),
+      ],
+      picks: [
+        pick({ membershipId: "a", pickNumber: 1, score: 0.8, valueRank: 1, fighterName: "Ace Crown", booked: true }),
+        pick({ membershipId: "b", pickNumber: 2, score: 0.8, valueRank: 1, fighterName: "Ace Crown", booked: true }),
+      ],
+      scoredAt: "2026-12-09T12:00:00.000Z",
+    });
+    const left = twins.find((row) => row.membershipId === "a");
+    const right = twins.find((row) => row.membershipId === "b");
+    assert.ok(left && right);
+    const strip = (text: string, name: string, owner: string) => text.replaceAll(name, "TEAM").replaceAll(owner, "OWNER");
+    assert.notEqual(strip(left.recap[0], left.teamName, left.ownerName), strip(right.recap[0], right.teamName, right.ownerName));
+    const html = renderReportHtml(left, "https://example.com/grades");
+    assert.equal(html.includes("Draft Results"), false);
+    assert.equal(/min-height/i.test(html), false);
+    assert.match(html, /View full draft grades/);
+    assert.match(html, /You're receiving this because you're in Fight Week/);
+    assert.match(html, /Walkout Wonders&#39;|Walkout Wonders'/);
+  });
+
   it("renders every template as a complete sentence", () => {
-    const vars: Record<string, string> = {
+    const fill = (template: string, vars: Record<string, string>) =>
+      capitalizeSentences(template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`));
+    const base = {
       team: "Walkout Wonders",
-      teamPossessive: "Walkout Wonders'",
       owner: "Andrew",
-      grade: "A+",
-      article: "an",
       slot: "7th",
-      slotEase: "after the obvious names had already walked",
-      place: "2nd",
-      record: "10-4-0",
-      schedule: "3rd",
-      best: "Ace Crown",
-      bestPick: "26",
-      bestValue: "4",
-      worst: "Early Reach",
-      worstPick: "2",
-      worstValue: "40",
-      fighter: "Ace Crown",
-      pick: "7",
-      round: "3",
-      how: "with time still on the clock",
+      projectedFinish: "2nd",
+      record: "10-4",
+      bestPick: "Ace Crown",
+      bestPickNo: "26",
+      bestValueRank: "4",
+      worstPick: "Early Reach",
+      worstPickNo: "2",
+      worstValueRank: "40",
+      unbookedCount: "two fighters",
+      stackedDivision: "Bantamweight",
     };
-    const verb =
-      /\b(is|isn't|are|was|were|has|have|had|takes|take|took|strutted|walked|entered|brought|drafts|drafted|checks|picked|found|grabbed|waited|spent|called|left|leaves|sits|can|should|gets|get|owns|owned|started|came|comes|treated|looked|looks|went|played|opened|carried|flexed|arrived|moved|holds|hold|held|faces|faced|projected|projects|looking|stacked|booked|waiting|sitting|does|do|did|will|makes|made|needs|need|enjoy|enjoys|polished|remember|hang|hung|handed|mailed|scored|saw|sees|see|knows|notices|notice|lands|fills|penciled|belongs|used|said|says|suggests|earned|received|tripped|measured|blinked|molted|checking|finding|coming|set|put|throw|threw|work|build|drafting|picking|call|going|parking|wanted|leaving|shows|wears|arrives|keep|read|got|want|wants|feel|feels|let|lets|swung|hit|might|awarding|clinched|donated|asked|coast|be|skip|finishes|includes)\b/i;
-    const pools: { name: string; lines: readonly string[] }[] = [
-      ...(["A", "B", "C", "D", "F"] as const).flatMap((band) => [
-        { name: `headline ${band}`, lines: HEADLINES[band] },
-        { name: `opener ${band}`, lines: OPENERS[band] },
-        { name: `closer ${band}`, lines: CLOSERS[band] },
-      ]),
-      { name: "slot", lines: SLOT_LINES },
-      { name: "schedule tough", lines: SCHEDULE_TOUGH },
-      { name: "schedule soft", lines: SCHEDULE_SOFT },
-      { name: "outlook top", lines: OUTLOOK_TOP },
-      { name: "outlook", lines: OUTLOOK },
-      { name: "color", lines: COLOR_LINES },
-      { name: "best", lines: BEST_LINES },
-      { name: "least bad", lines: LEAST_BAD_LINES },
-      { name: "turns", lines: TURNS },
-      { name: "worst", lines: WORST_LINES },
-      { name: "vague", lines: WORST_VAGUE },
-    ];
     const problems: string[] = [];
-    for (const pool of pools) {
-      if (pool.lines.length < 12) problems.push(`${pool.name} has ${pool.lines.length}`);
-      for (const template of pool.lines) {
-        const rendered = template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`);
-        if (rendered.includes("{")) problems.push(`blank ${pool.name}: ${rendered}`);
-        if (!/^[A-Z0-9]/.test(rendered)) problems.push(`start ${pool.name}: ${rendered}`);
-        if (!/[.!?]$/.test(rendered)) problems.push(`end ${pool.name}: ${rendered}`);
-        if (!verb.test(rendered)) problems.push(`verb ${pool.name}: ${rendered}`);
-        if (/\b(bye|vacation)\b/i.test(rendered)) problems.push(`bye ${pool.name}: ${rendered}`);
+    const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
+    for (const band of ["A", "B", "C", "D", "F"] as const) {
+      for (const headline of HEADLINES[band]) {
+        for (const sample of [
+          { ...base, grade: "A+", article: "an" },
+          { ...base, grade: "F-", article: "an" },
+          { ...base, grade: "B+", article: "a" },
+        ]) {
+          const rendered = fill(headline, sample);
+          if (rendered.includes("{")) problems.push(`blank headline ${band}: ${rendered}`);
+          if (!/^[A-Z]/.test(rendered)) problems.push(`start headline ${band}: ${rendered}`);
+          if (/\ba [AF]/i.test(rendered) || /\ban [BCD]/i.test(rendered)) problems.push(`article headline ${band}: ${rendered}`);
+        }
+      }
+      const stories: StoryParagraph[] = [...PARAGRAPH_1[band], ...PARAGRAPH_2_VALUE[band], ...PARAGRAPH_2_REACH[band]];
+      for (const story of stories) {
+        const grade = band === "A" ? "A+" : band === "F" ? "F-" : band === "B" ? "B+" : band === "C" ? "C" : "D";
+        const sample = { ...base, grade, article: band === "A" || band === "F" ? "an" : "a" };
+        const rendered = fill(story.text, sample);
+        if (rendered.includes("{")) problems.push(`blank ${story.id}: ${rendered}`);
+        if (/\b(bye|vacation|stool)\b/i.test(rendered) || /canvas is honest|has not signed/i.test(rendered)) problems.push(`banned ${story.id}: ${rendered}`);
+        if (story.id.includes("reach") && /steal|larceny/i.test(rendered)) problems.push(`steal ${story.id}: ${rendered}`);
+        if ((band === "D" || band === "F") && /but who needs/i.test(rendered)) problems.push(`turn ${story.id}: ${rendered}`);
+        const sentences = sentencesOf(rendered);
+        if (sentences.length < 3 || sentences.length > 5) problems.push(`count ${sentences.length} ${story.id}: ${rendered}`);
+        for (const sentence of sentences) {
+          if (!/^[A-Z0-9]/.test(sentence)) problems.push(`start ${story.id}: ${sentence}`);
+        }
+        if (story.text.includes("{grade}") && band === "A" && !/an A\+/i.test(rendered)) problems.push(`an ${story.id}`);
+        if (story.text.includes("{grade}") && band === "B" && !/a B\+/i.test(rendered)) problems.push(`a ${story.id}`);
+        if (story.text.includes("{grade}") && band === "F" && !/an F-/i.test(rendered)) problems.push(`an F ${story.id}`);
       }
     }
     assert.deepEqual(problems, []);

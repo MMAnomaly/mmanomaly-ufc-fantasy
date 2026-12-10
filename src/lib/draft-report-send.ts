@@ -54,7 +54,7 @@ function pickCard(title: string, card: ReportPickCard): string {
         <td width="64" valign="top">${portrait(card.fighterName, card.imageUrl)}</td>
         <td valign="top" style="padding-left:12px;">
           <div style="font-size:18px;">${fighterName(card)}</div>
-          <div style="color:#9b9ba8;font-size:13px;margin-top:4px;">${escapeHtml(card.classLabel)} - Round ${card.round}, Pick ${card.pickNumber}${card.divisionRankLabel !== "NR" ? ` · ${escapeHtml(card.divisionRankLabel)}` : ""}</div>
+          <div style="color:#9b9ba8;font-size:13px;margin-top:4px;">${escapeHtml(card.classLabel)}${card.slot && card.slot !== card.classLabel && card.slot !== "—" ? ` · ${escapeHtml(card.slot)}` : ""} - Round ${card.round}, Pick ${card.pickNumber}${card.divisionRankLabel !== "NR" ? ` · ${escapeHtml(card.divisionRankLabel)}` : ""}</div>
         </td>
       </tr></table>
       <div style="border-top:1px solid #2c2c36;margin:12px 0;position:relative;">
@@ -68,20 +68,9 @@ function pickCard(title: string, card: ReportPickCard): string {
 
 export function renderReportHtml(body: DraftReportBody, gradesUrl?: string | null): string {
   const avatar = portrait(body.teamName, body.avatarUrl);
-  const showClass = body.rounds.some((pick) => pick.showClass);
-  const rounds = body.rounds
-    .map(
-      (pick) =>
-        `<tr>
-          <td width="48" style="padding:8px;border-top:1px solid #2c2c36;color:#f5b942;font-weight:bold;font-size:13px;">${pick.pickNumber}</td>
-          <td style="padding:8px;border-top:1px solid #2c2c36;color:#f4f1ea;font-size:13px;word-break:break-word;">${escapeHtml(pick.fighterName)}</td>
-          ${showClass ? `<td width="110" style="padding:8px;border-top:1px solid #2c2c36;color:#9b9ba8;font-size:12px;">${pick.showClass ? escapeHtml(pick.classLabel) : ""}</td>` : ""}
-          <td width="130" style="padding:8px;border-top:1px solid #2c2c36;color:#9b9ba8;font-size:12px;">${escapeHtml(pick.slot)}</td>
-        </tr>`,
-    )
-    .join("");
+  const league = body.leagueName?.trim() || "this league";
   const button = gradesUrl
-    ? `<tr><td align="center" style="padding:8px 24px 28px;"><a href="${escapeHtml(gradesUrl)}" style="display:inline-block;background:#f5b942;color:#070709;font-weight:bold;text-decoration:none;padding:12px 22px;">View full draft grades</a></td></tr>`
+    ? `<tr><td align="center" style="padding:8px 24px 16px;"><a href="${escapeHtml(gradesUrl)}" style="display:inline-block;background:#f5b942;color:#070709;font-weight:bold;text-decoration:none;padding:12px 22px;">View full draft grades</a></td></tr>`
     : "";
   return `<!doctype html>
 <html><body style="margin:0;padding:0;background:#070709;">
@@ -123,19 +112,11 @@ export function renderReportHtml(body: DraftReportBody, gradesUrl?: string | nul
         ${pickCard("Best Draft Pick", body.bestPick)}
         ${pickCard("Worst Draft Pick", body.worstPick)}
       </td></tr>
-      <tr><td style="padding:0 24px 8px;">
-        <div style="font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:#f5b942;font-weight:bold;">Draft Results</div>
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;">
-          <tr>
-            <th align="left" width="48" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Pick</th>
-            <th align="left" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Fighter</th>
-            ${showClass ? `<th align="left" width="110" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Class</th>` : ""}
-            <th align="left" width="130" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Slot</th>
-          </tr>
-          ${rounds}
-        </table>
-      </td></tr>
       ${button}
+      <tr><td align="center" style="padding:0 24px 20px;color:#9b9ba8;font-size:12px;line-height:1.45;">
+        <div style="color:#f4f1ea;font-weight:bold;margin-bottom:4px;">${escapeHtml(league)}</div>
+        You're receiving this because you're in ${escapeHtml(league)}.
+      </td></tr>
     </table>
   </td></tr>
 </table>

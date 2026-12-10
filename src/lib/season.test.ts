@@ -6,6 +6,7 @@ import {
   eventCountsForSeason,
   isSeededBaseline,
   placeLabel,
+  latestFightPoints,
   seasonFightPoints,
   seasonInstant,
   seasonPhase,
@@ -173,5 +174,8 @@ describe("season status and winner", () => {
     assert.equal(seasonFightPoints([], start, end), null);
     assert.equal(seasonFightPoints([baseline, zeroNight], start, end), 0);
     assert.equal(seasonFightPoints([zeroNight, { points: 18.5, event: zeroNight.event }], start, end), 18.5);
+    assert.equal(latestFightPoints([baseline]), null);
+    assert.equal(latestFightPoints([baseline, zeroNight]), 0);
+    assert.equal(latestFightPoints([zeroNight, { points: 40, event: { ...event("2026-11-01", { name: "UFC 311" }), fightCount: 2 } }]), 40);
   });
 });

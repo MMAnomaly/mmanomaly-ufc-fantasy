@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { TeamAvatar } from "@/components/team-avatar";
 import { possessive, statText, type DraftReportBody, type ReportPickCard } from "@/lib/draft-report";
 import { teamInitials } from "@/lib/team-profile";
@@ -45,7 +44,8 @@ function PickSpotlight({ title, card }: { title: string; card: ReportPickCard })
         <div>
           <div className="text-lg font-semibold">{name}</div>
           <p className="text-sm text-mist">
-            {card.classLabel} - Round {card.round}, Pick {card.pickNumber}
+            {card.classLabel}
+            {card.slot && card.slot !== card.classLabel && card.slot !== "—" ? ` · ${card.slot}` : ""} - Round {card.round}, Pick {card.pickNumber}
             {rankNote}
           </p>
         </div>
@@ -67,10 +67,9 @@ function PickSpotlight({ title, card }: { title: string; card: ReportPickCard })
 }
 
 export function DraftReportCard({ body, leagueId }: { body: DraftReportBody; leagueId: string }) {
-  const [tab, setTab] = useState<"recap" | "results">("recap");
   const path = `/leagues/${leagueId}/grades`;
   const shareUrl = typeof window === "undefined" ? path : `${window.location.origin}${path}`;
-  const blurb = `${body.teamName}'s draft grade: ${body.grade}. ${body.headline}`;
+  const blurb = `${possessive(body.teamName)} draft grade: ${body.grade}. ${body.headline}`;
   const share = [
     { label: "Facebook", href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}` },
     { label: "X", href: `https://twitter.com/intent/tweet?text=${encodeURIComponent(blurb)}&url=${encodeURIComponent(shareUrl)}` },
@@ -101,52 +100,10 @@ export function DraftReportCard({ body, leagueId }: { body: DraftReportBody; lea
 
       <h3 className="font-display text-2xl tracking-wide">{body.headline}</h3>
 
-      <div className="flex gap-2 text-sm">
-        {(["recap", "results"] as const).map((entry) => (
-          <button
-            aria-selected={tab === entry}
-            className={`rounded-sm px-3 py-1.5 ${tab === entry ? "bg-amber text-ink" : "border border-line text-mist"}`}
-            key={entry}
-            onClick={() => setTab(entry)}
-            role="tab"
-            type="button"
-          >
-            {entry === "recap" ? "Recap" : "Draft Results"}
-          </button>
-        ))}
+      <div className="space-y-4 text-sm leading-6">
+        <p>{body.recap[0]}</p>
+        <p>{body.recap[1]}</p>
       </div>
-
-      {tab === "recap" ? (
-        <div className="space-y-4 text-sm leading-6">
-          <p>{body.recap[0]}</p>
-          <p>{body.recap[1]}</p>
-        </div>
-      ) : (
-        <div className="overflow-x-auto text-sm">
-          <table className="w-full table-fixed text-left">
-            <thead className="text-[11px] uppercase tracking-[0.12em] text-mist">
-              <tr>
-                <th className="w-14 py-2">Pick</th>
-                <th>Fighter</th>
-                {body.rounds.some((pick) => pick.showClass) ? <th className="w-36">Class</th> : null}
-                <th className="w-40">Slot</th>
-              </tr>
-            </thead>
-            <tbody>
-              {body.rounds.map((pick) => (
-                <tr className="border-t border-line/70" key={pick.pickNumber}>
-                  <td className="py-2 text-amber">#{pick.pickNumber}</td>
-                  <td className="break-words py-2 pr-2 text-[13px]">{pick.fighterName}</td>
-                  {body.rounds.some((row) => row.showClass) ? (
-                    <td className="py-2 text-mist">{pick.showClass ? pick.classLabel : ""}</td>
-                  ) : null}
-                  <td className="py-2 text-mist">{pick.slot}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
 
       <div className="flex items-center gap-3 text-sm">
         <span className="text-[11px] uppercase tracking-[0.16em] text-mist">Share</span>
