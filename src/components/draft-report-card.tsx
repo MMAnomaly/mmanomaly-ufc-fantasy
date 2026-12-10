@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { TeamAvatar } from "@/components/team-avatar";
-import { statText, type DraftReportBody, type ReportPickCard } from "@/lib/draft-report";
+import { possessive, statText, type DraftReportBody, type ReportPickCard } from "@/lib/draft-report";
 import { teamInitials } from "@/lib/team-profile";
 
 function FighterMark({ name, imageUrl }: { name: string; imageUrl: string | null }) {
@@ -79,18 +79,22 @@ export function DraftReportCard({ body, leagueId }: { body: DraftReportBody; lea
 
   return (
     <article className="space-y-4">
-      <header className="flex items-center gap-4 rounded-md border border-line bg-panel p-4">
-        <TeamAvatar avatarUrl={body.avatarUrl} name={body.teamName} size="lg" />
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display text-2xl tracking-wide sm:text-3xl">{body.teamName}&apos;s Draft Report Card</h2>
-          <p className="mt-1 text-sm text-mist">
+      <header className="rounded-md border border-line bg-panel p-4">
+        <div className="flex items-start gap-4">
+          <TeamAvatar avatarUrl={body.avatarUrl} name={body.teamName} size="lg" />
+          <h2 className="min-w-0 flex-1 font-display text-xl leading-tight tracking-wide sm:text-2xl">
+            {possessive(body.teamName)} Draft Report Card
+          </h2>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 pl-[4.5rem]">
+          <p className="text-sm text-mist">
             {body.ownerName} | Drafted {body.draftSlotLabel}
           </p>
-        </div>
-        <div className="-skew-x-12 border border-amber bg-ink px-4 py-2 text-center">
-          <div className="skew-x-12">
-            <div className="font-display text-4xl leading-none text-amber">{body.grade}</div>
-            <div className="mt-1 text-[10px] uppercase tracking-[0.16em] text-mist">Draft Grade</div>
+          <div className="-skew-x-12 shrink-0 border border-amber bg-ink px-3 py-2 text-center">
+            <div className="skew-x-12">
+              <div className="font-display text-3xl leading-none text-amber">{body.grade}</div>
+              <div className="mt-1 text-[10px] uppercase tracking-[0.16em] text-mist">Draft Grade</div>
+            </div>
           </div>
         </div>
       </header>
@@ -118,19 +122,30 @@ export function DraftReportCard({ body, leagueId }: { body: DraftReportBody; lea
           <p>{body.recap[1]}</p>
         </div>
       ) : (
-        <ol className="space-y-3 text-sm">
-          {body.rounds.map((pick) => (
-            <li className="border-t border-line/70 pt-3" key={pick.pickNumber}>
-              <div>
-                <span className="text-amber">#{pick.pickNumber}</span> {pick.fighterName}{" "}
-                <span className="text-mist">
-                  · {pick.classLabel} · {pick.slot} · Round {pick.round}
-                </span>
-              </div>
-              <p className="mt-1 text-mist">{pick.line}</p>
-            </li>
-          ))}
-        </ol>
+        <div className="overflow-x-auto text-sm">
+          <table className="w-full table-fixed text-left">
+            <thead className="text-[11px] uppercase tracking-[0.12em] text-mist">
+              <tr>
+                <th className="w-14 py-2">Pick</th>
+                <th>Fighter</th>
+                {body.rounds.some((pick) => pick.showClass) ? <th className="w-36">Class</th> : null}
+                <th className="w-40">Slot</th>
+              </tr>
+            </thead>
+            <tbody>
+              {body.rounds.map((pick) => (
+                <tr className="border-t border-line/70" key={pick.pickNumber}>
+                  <td className="py-2 text-amber">#{pick.pickNumber}</td>
+                  <td className="break-words py-2 pr-2 text-[13px]">{pick.fighterName}</td>
+                  {body.rounds.some((row) => row.showClass) ? (
+                    <td className="py-2 text-mist">{pick.showClass ? pick.classLabel : ""}</td>
+                  ) : null}
+                  <td className="py-2 text-mist">{pick.slot}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <div className="flex items-center gap-3 text-sm">

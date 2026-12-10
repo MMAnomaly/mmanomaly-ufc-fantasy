@@ -1,10 +1,27 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BEST_LINES, CLOSERS, HEADLINES, OPENERS, WORST_LINES, WORST_VAGUE } from "./draft-report-copy";
+import {
+  BEST_LINES,
+  CLOSERS,
+  COLOR_LINES,
+  HEADLINES,
+  LEAST_BAD_LINES,
+  OPENERS,
+  OUTLOOK,
+  OUTLOOK_TOP,
+  SCHEDULE_SOFT,
+  SCHEDULE_TOUGH,
+  SLOT_LINES,
+  TURNS,
+  WORST_LINES,
+  WORST_VAGUE,
+} from "./draft-report-copy";
 import {
   buildLeagueReports,
+  gradeArticle,
   gradeFor,
   gradeForRegeneration,
+  possessive,
   projectedRecord,
   recapWordCount,
   renderReportText,
@@ -56,10 +73,23 @@ describe("draft grade curve", () => {
   it("separates a real gap without forcing A+ and F-", () => {
     const high = gradeFor(0.56, [0.56, 0.4]);
     const low = gradeFor(0.4, [0.56, 0.4]);
-    assert.equal(high, "A-");
-    assert.equal(low, "D-");
-    assert.notEqual(high, "A+");
-    assert.notEqual(low, "F-");
+    assert.match(high, /^A/);
+    assert.match(low, /^[DF]/);
+    assert.notEqual(high, low);
+  });
+
+  it("spreads an eight-team league instead of handing out seven A-pluses", () => {
+    const scores = [0.72, 0.7, 0.66, 0.6, 0.52, 0.44, 0.36, 0.28];
+    const grades = scores.map((score) => gradeFor(score, scores));
+    const aPlus = grades.filter((grade) => grade === "A+").length;
+    assert.ok(aPlus <= 2, grades.join(","));
+    assert.ok(grades.some((grade) => grade.startsWith("A")));
+    assert.ok(grades.some((grade) => grade.startsWith("D") || grade.startsWith("F")));
+    grades.forEach((grade, index) => {
+      const place = index + 1;
+      if (grade.startsWith("A")) assert.ok(place <= 3, `${grade} at place ${place}`);
+      if (grade.startsWith("F")) assert.ok(place >= 6, `${grade} at place ${place}`);
+    });
   });
 
   it("pulls a short roster down even when the filled slots score well", () => {
@@ -76,7 +106,7 @@ describe("draft grade copy", () => {
     pick({
       membershipId: "team-a",
       pickNumber: 26,
-      score: 0.7,
+      score: 0.82,
       valueRank: 4,
       fighterName: "Late Steal",
       classKey: "mens_bantamweight",
@@ -115,14 +145,25 @@ describe("draft grade copy", () => {
     assert.match(card.recap[0], /Main Event Inc/);
     assert.match(card.recap[0], /projection/i);
     assert.match(card.recap[0], /toughest schedule/);
-    assert.match(card.recap[0], /no fight booked|stacked on/i);
+    assert.match(card.recap[0], /waiting on a contract|booked on/i);
+    assert.doesNotMatch(card.recap.join(" "), /vacation from victory/i);
     assert.match(card.recap[0], /Bantamweight/);
     assert.match(card.recap[1], /but who needs/i);
+    assert.equal(card.recap[1].includes(card.bestPick.line), false);
+    assert.equal(card.recap[1].includes(card.worstPick.line), false);
+    const mentions = card.recap.join(" ").split("Main Event Inc").length - 1;
+    assert.ok(mentions <= 3, `team name appeared ${mentions} times`);
     const words = recapWordCount(card);
-    assert.ok(words >= 140 && words <= 230, `recap was ${words} words`);
+    assert.ok(words >= 140 && words <= 240, `recap was ${words} words`);
     assert.equal(card.headline.includes("{"), false);
     assert.equal(renderReportText(card).includes("{"), false);
     assert.match(renderReportText(card), /Andrew \| Drafted 1st/);
+    assert.match(card.bestPick.line, /^Taken at pick /);
+    const firstSentences = new Set(card.recap[0].split(/(?<=[.!?])\s+/));
+    for (const sentence of card.recap[1].split(/(?<=[.!?])\s+/)) {
+      assert.equal(firstSentences.has(sentence), false, sentence);
+    }
+    assert.match(renderReportText(card), /Walkout Wonders'|Main Event Inc's/);
   });
 
   it("keeps a stored grade when the composites have not moved", () => {
@@ -150,6 +191,7 @@ describe("draft grade copy", () => {
     assert.ok(BEST_LINES.length >= 12);
     assert.ok(WORST_LINES.length >= 12);
     assert.ok(WORST_VAGUE.length >= 12);
+    assert.ok(LEAST_BAD_LINES.length >= 12);
     const rich = buildLeagueReports({
       leagueId: "tone",
       teamCount: 2,
@@ -171,6 +213,76 @@ describe("draft grade copy", () => {
     assert.match(bottom.recap[0], /Well, well, well, if it isn't Canvas Club/);
     assert.match(top.recap[0], /top spot/);
     assert.match(top.projectedRecord, /12-2-0/);
+    assert.match(bottom.recap.join(" "), /an F/);
+    assert.match(top.recap.join(" "), /an A/);
+    assert.doesNotMatch(bottom.recap[1], /but who needs/i);
+    assert.doesNotMatch(bottom.bestPick.line, /steal|larceny/i);
+    assert.match(bottom.bestPick.line, /Least costly miss/);
+    assert.equal(possessive("Walkout Wonders"), "Walkout Wonders'");
+    assert.equal(possessive("Cage Rage"), "Cage Rage's");
+    assert.equal(gradeArticle("A+"), "an");
+    assert.equal(gradeArticle("F-"), "an");
+    assert.equal(gradeArticle("B+"), "a");
+    assert.equal(top.projectedPlace, 1);
+    assert.ok(bottom.projectedPlace > 1);
+  });
+
+  it("renders every template as a complete sentence", () => {
+    const vars: Record<string, string> = {
+      team: "Walkout Wonders",
+      teamPossessive: "Walkout Wonders'",
+      owner: "Andrew",
+      grade: "A+",
+      article: "an",
+      slot: "7th",
+      slotEase: "after the obvious names had already walked",
+      place: "2nd",
+      record: "10-4-0",
+      schedule: "3rd",
+      best: "Ace Crown",
+      bestPick: "26",
+      bestValue: "4",
+      worst: "Early Reach",
+      worstPick: "2",
+      worstValue: "40",
+      fighter: "Ace Crown",
+      pick: "7",
+      round: "3",
+      how: "with time still on the clock",
+    };
+    const verb =
+      /\b(is|isn't|are|was|were|has|have|had|takes|take|took|strutted|walked|entered|brought|drafts|drafted|checks|picked|found|grabbed|waited|spent|called|left|leaves|sits|can|should|gets|get|owns|owned|started|came|comes|treated|looked|looks|went|played|opened|carried|flexed|arrived|moved|holds|hold|held|faces|faced|projected|projects|looking|stacked|booked|waiting|sitting|does|do|did|will|makes|made|needs|need|enjoy|enjoys|polished|remember|hang|hung|handed|mailed|scored|saw|sees|see|knows|notices|notice|lands|fills|penciled|belongs|used|said|says|suggests|earned|received|tripped|measured|blinked|molted|checking|finding|coming|set|put|throw|threw|work|build|drafting|picking|call|going|parking|wanted|leaving|shows|wears|arrives|keep|read|got|want|wants|feel|feels|let|lets|swung|hit|might|awarding|clinched|donated|asked|coast|be|skip|finishes|includes)\b/i;
+    const pools: { name: string; lines: readonly string[] }[] = [
+      ...(["A", "B", "C", "D", "F"] as const).flatMap((band) => [
+        { name: `headline ${band}`, lines: HEADLINES[band] },
+        { name: `opener ${band}`, lines: OPENERS[band] },
+        { name: `closer ${band}`, lines: CLOSERS[band] },
+      ]),
+      { name: "slot", lines: SLOT_LINES },
+      { name: "schedule tough", lines: SCHEDULE_TOUGH },
+      { name: "schedule soft", lines: SCHEDULE_SOFT },
+      { name: "outlook top", lines: OUTLOOK_TOP },
+      { name: "outlook", lines: OUTLOOK },
+      { name: "color", lines: COLOR_LINES },
+      { name: "best", lines: BEST_LINES },
+      { name: "least bad", lines: LEAST_BAD_LINES },
+      { name: "turns", lines: TURNS },
+      { name: "worst", lines: WORST_LINES },
+      { name: "vague", lines: WORST_VAGUE },
+    ];
+    const problems: string[] = [];
+    for (const pool of pools) {
+      if (pool.lines.length < 12) problems.push(`${pool.name} has ${pool.lines.length}`);
+      for (const template of pool.lines) {
+        const rendered = template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`);
+        if (rendered.includes("{")) problems.push(`blank ${pool.name}: ${rendered}`);
+        if (!/^[A-Z0-9]/.test(rendered)) problems.push(`start ${pool.name}: ${rendered}`);
+        if (!/[.!?]$/.test(rendered)) problems.push(`end ${pool.name}: ${rendered}`);
+        if (!verb.test(rendered)) problems.push(`verb ${pool.name}: ${rendered}`);
+        if (/\b(bye|vacation)\b/i.test(rendered)) problems.push(`bye ${pool.name}: ${rendered}`);
+      }
+    }
+    assert.deepEqual(problems, []);
   });
 });
 

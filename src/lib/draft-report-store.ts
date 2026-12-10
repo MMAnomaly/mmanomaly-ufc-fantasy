@@ -21,7 +21,7 @@ import {
 } from "./draft-report";
 import { cardMessage, deliverReportCards, type DeliveryResult } from "./draft-report-send";
 import { resendConfig, sendMail } from "./mail";
-import { eventCountsForSeason } from "./season";
+import { seasonFightPoints } from "./season";
 import { ROSTER_SIZE } from "./slots";
 import { tapologyProfileHref } from "./tapology";
 import { losAngelesDateKey, parseNextBout } from "./upcoming-card";
@@ -48,7 +48,13 @@ function gradesUrl(leagueId: string): string | null {
 type ScoreRow = {
   fighterId: string;
   points: number;
-  event: { date: Date; name: string; source: string | null; externalId: string | null };
+  event: {
+    date: Date;
+    name: string;
+    source: string | null;
+    externalId: string | null;
+    _count: { fights: number };
+  };
 };
 
 function divisionRankLabel(rankingJson: string | null): string {
@@ -65,9 +71,11 @@ function latestPoints(rows: ScoreRow[]): number | null {
 }
 
 function seasonPoints(rows: ScoreRow[], start: Date | null, end: Date | null): number | null {
-  const counted = rows.filter((row) => eventCountsForSeason(row.event, start, end));
-  if (counted.length === 0) return null;
-  return Math.round(counted.reduce((sum, row) => sum + row.points, 0) * 100) / 100;
+  return seasonFightPoints(
+    rows.map((row) => ({ points: row.points, event: { ...row.event, fightCount: row.event._count.fights } })),
+    start,
+    end,
+  );
 }
 
 async function fighterFacts(
@@ -96,7 +104,7 @@ async function fighterFacts(
       select: {
         fighterId: true,
         points: true,
-        event: { select: { date: true, name: true, source: true, externalId: true } },
+        event: { select: { date: true, name: true, source: true, externalId: true, _count: { select: { fights: true } } } },
       },
     }),
     prisma.fightStatLine.findMany({

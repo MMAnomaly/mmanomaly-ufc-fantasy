@@ -1,5 +1,5 @@
 import { escapeHtml } from "./mail";
-import { renderReportText, statText, type DraftReportBody, type ReportPickCard } from "./draft-report";
+import { possessive, renderReportText, statText, type DraftReportBody, type ReportPickCard } from "./draft-report";
 import { teamInitials } from "./team-profile";
 
 export type OutboundCard = {
@@ -68,16 +68,16 @@ function pickCard(title: string, card: ReportPickCard): string {
 
 export function renderReportHtml(body: DraftReportBody, gradesUrl?: string | null): string {
   const avatar = portrait(body.teamName, body.avatarUrl);
+  const showClass = body.rounds.some((pick) => pick.showClass);
   const rounds = body.rounds
     .map(
       (pick) =>
         `<tr>
-          <td style="padding:10px 8px;border-top:1px solid #2c2c36;color:#f5b942;font-weight:bold;">${pick.pickNumber}</td>
-          <td style="padding:10px 8px;border-top:1px solid #2c2c36;color:#f4f1ea;">${escapeHtml(pick.fighterName)}</td>
-          <td style="padding:10px 8px;border-top:1px solid #2c2c36;color:#9b9ba8;">${escapeHtml(pick.classLabel)}</td>
-          <td style="padding:10px 8px;border-top:1px solid #2c2c36;color:#9b9ba8;">${escapeHtml(pick.slot)}</td>
-        </tr>
-        <tr><td colspan="4" style="padding:0 8px 10px;color:#c8c8d0;font-size:13px;line-height:1.4;">${escapeHtml(pick.line)}</td></tr>`,
+          <td width="48" style="padding:8px;border-top:1px solid #2c2c36;color:#f5b942;font-weight:bold;font-size:13px;">${pick.pickNumber}</td>
+          <td style="padding:8px;border-top:1px solid #2c2c36;color:#f4f1ea;font-size:13px;word-break:break-word;">${escapeHtml(pick.fighterName)}</td>
+          ${showClass ? `<td width="110" style="padding:8px;border-top:1px solid #2c2c36;color:#9b9ba8;font-size:12px;">${pick.showClass ? escapeHtml(pick.classLabel) : ""}</td>` : ""}
+          <td width="130" style="padding:8px;border-top:1px solid #2c2c36;color:#9b9ba8;font-size:12px;">${escapeHtml(pick.slot)}</td>
+        </tr>`,
     )
     .join("");
   const button = gradesUrl
@@ -91,20 +91,25 @@ export function renderReportHtml(body: DraftReportBody, gradesUrl?: string | nul
       <tr><td style="padding:24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#121217;border:1px solid #2c2c36;">
           <tr>
-            <td width="72" valign="middle" style="padding:16px;">${avatar}</td>
-            <td valign="middle" style="padding:16px 8px;">
-              <div style="font-size:22px;font-weight:bold;line-height:1.2;color:#f4f1ea;">${escapeHtml(body.teamName)}'s Draft Report Card</div>
-              <div style="margin-top:6px;color:#9b9ba8;font-size:14px;">${escapeHtml(body.ownerName)} | Drafted ${escapeHtml(body.draftSlotLabel)}</div>
+            <td width="72" valign="top" style="padding:16px 8px 4px 16px;">${avatar}</td>
+            <td valign="top" style="padding:16px 16px 4px 8px;">
+              <div style="font-size:18px;font-weight:bold;line-height:1.25;color:#f4f1ea;">${escapeHtml(possessive(body.teamName))} Draft Report Card</div>
             </td>
-            <td width="120" valign="middle" align="right" style="padding:16px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" align="right" style="background:#070709;border:1px solid #f5b942;transform:skewX(-12deg);">
-                <tr><td align="center" style="padding:10px 16px;">
-                  <div style="transform:skewX(12deg);">
-                    <div style="font-size:36px;font-weight:bold;color:#f5b942;line-height:1;">${escapeHtml(body.grade)}</div>
-                    <div style="font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:#9b9ba8;margin-top:4px;">Draft Grade</div>
-                  </div>
-                </td></tr>
-              </table>
+          </tr>
+          <tr>
+            <td width="72" style="padding:0 8px 16px 16px;"></td>
+            <td style="padding:0 16px 16px 8px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                <td valign="middle" style="color:#9b9ba8;font-size:14px;">${escapeHtml(body.ownerName)} | Drafted ${escapeHtml(body.draftSlotLabel)}</td>
+                <td width="92" align="right" valign="middle">
+                  <table role="presentation" cellpadding="0" cellspacing="0" align="right" style="background:#070709;border:1px solid #f5b942;">
+                    <tr><td align="center" style="padding:8px 12px;">
+                      <div style="font-size:28px;font-weight:bold;color:#f5b942;line-height:1;">${escapeHtml(body.grade)}</div>
+                      <div style="font-size:9px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;margin-top:3px;">Draft Grade</div>
+                    </td></tr>
+                  </table>
+                </td>
+              </tr></table>
             </td>
           </tr>
         </table>
@@ -122,10 +127,10 @@ export function renderReportHtml(body: DraftReportBody, gradesUrl?: string | nul
         <div style="font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:#f5b942;font-weight:bold;">Draft Results</div>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;">
           <tr>
-            <th align="left" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Pick</th>
+            <th align="left" width="48" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Pick</th>
             <th align="left" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Fighter</th>
-            <th align="left" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Class</th>
-            <th align="left" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Slot</th>
+            ${showClass ? `<th align="left" width="110" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Class</th>` : ""}
+            <th align="left" width="130" style="font-size:11px;color:#9b9ba8;padding:4px 8px;">Slot</th>
           </tr>
           ${rounds}
         </table>

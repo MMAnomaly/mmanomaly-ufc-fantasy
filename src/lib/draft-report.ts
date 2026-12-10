@@ -1,12 +1,12 @@
 import {
   BEST_LINES,
   CLOSERS,
+  LEAST_BAD_LINES,
   COLOR_LINES,
   HEADLINES,
   OPENERS,
   OUTLOOK,
   OUTLOOK_TOP,
-  ROUND_LINES,
   SCHEDULE_SOFT,
   SCHEDULE_TOUGH,
   SLOT_LINES,
@@ -92,7 +92,8 @@ export type ReportRoundLine = {
   slot: string;
   fighterName: string;
   classLabel: string;
-  line: string;
+  /** True only for Flex, where the class is not already the slot. */
+  showClass: boolean;
 };
 
 export type DraftReportBody = {
@@ -142,21 +143,50 @@ export function gradeRank(grade: string): number {
   return index === -1 ? 0 : index;
 }
 
-export function gradeFor(composite: number, leagueComposites: number[]): DraftGrade {
-  const span = ABSOLUTE_HIGH - ABSOLUTE_LOW;
-  const absolute = clamp((composite - ABSOLUTE_LOW) / span, 0, 1) * (DRAFT_GRADES.length - 1);
-  let shift = 0;
-  if (leagueComposites.length >= 2) {
-    const mean = leagueComposites.reduce((sum, value) => sum + value, 0) / leagueComposites.length;
-    const variance =
-      leagueComposites.reduce((sum, value) => sum + (value - mean) ** 2, 0) / leagueComposites.length;
-    const deviation = Math.sqrt(variance);
-    if (deviation >= 0.02) {
-      shift = clamp((composite - mean) / deviation, -1, 1);
-    }
+/** 1 = best. Tied composites share a place so the grade and the projection stay together. */
+export function competitionPlace(composite: number, composites: number[]): number {
+  const sorted = [...composites].sort((a, b) => b - a);
+  let place = 1;
+  for (let index = 0; index < sorted.length; index += 1) {
+    if (index > 0 && sorted[index] < sorted[index - 1] - 1e-9) place = index + 1;
+    if (Math.abs(sorted[index] - composite) < 1e-9) return place;
   }
-  const index = clamp(Math.round(absolute + shift), 0, DRAFT_GRADES.length - 1);
+  return Math.max(1, sorted.length);
+}
+
+export function gradeFor(composite: number, leagueComposites: number[]): DraftGrade {
+  const count = leagueComposites.length;
+  const absolute = clamp((composite - ABSOLUTE_LOW) / (ABSOLUTE_HIGH - ABSOLUTE_LOW), 0, 1);
+  const absoluteIndex = absolute * (DRAFT_GRADES.length - 1);
+  const mean = count ? leagueComposites.reduce((sum, value) => sum + value, 0) / count : composite;
+  const variance = count ? leagueComposites.reduce((sum, value) => sum + (value - mean) ** 2, 0) / count : 0;
+  const spread = count >= 2 && Math.sqrt(variance) >= 0.015;
+  const place = competitionPlace(composite, leagueComposites);
+  let index: number;
+  if (!spread) {
+    index = Math.round(absoluteIndex);
+  } else {
+    const progress = (place - 1) / Math.max(1, count - 1);
+    const placeIndex = (1 - progress) * (DRAFT_GRADES.length - 1);
+    index = Math.round(0.35 * absoluteIndex + 0.65 * placeIndex);
+  }
+  index = clamp(index, 0, DRAFT_GRADES.length - 1);
+  const topCutoff = Math.max(1, Math.ceil(count / 3));
+  const bottomStart = count - topCutoff + 1;
+  if (index >= 12 && place > topCutoff) index = 11;
+  if (index <= 2 && place < bottomStart && count >= 3) index = 3;
   return DRAFT_GRADES[index];
+}
+
+export function gradeArticle(grade: string): "a" | "an" {
+  return /^[AFaf]/.test(grade.trim()) ? "an" : "a";
+}
+
+/** "Walkout Wonders'" rather than "Walkout Wonders's". */
+export function possessive(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "Team's";
+  return /s$/i.test(trimmed) ? `${trimmed}'` : `${trimmed}'s`;
 }
 
 export function gradingKey(entries: { membershipId: string; composite: number }[]): string {
@@ -257,16 +287,14 @@ export function byePhrase(picks: ReportPickInput[]): string {
   const stacked = [...events.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   const parts: string[] = [];
   if (unbooked >= 2) {
-    parts.push(
-      `${countWord(unbooked)} fighters with no fight booked, so they might be taking a vacation from victory`,
-    );
+    parts.push(`${countWord(unbooked)} fighters are still waiting on a contract and sitting on the sidelines`);
   } else if (unbooked === 1) {
-    parts.push("one fighter with no fight booked");
+    parts.push("one fighter is still waiting on a contract");
   }
   if (stacked && stacked[1] >= 2) {
-    parts.push(`${countWord(stacked[1])} fighters stacked on ${stacked[0]}`);
+    parts.push(`${countWord(stacked[1])} fighters are all booked on ${stacked[0]}`);
   }
-  if (parts.length === 0) return "a bout written down for everyone, so nobody is on a vacation from victory";
+  if (parts.length === 0) return "every fighter on this roster has a bout booked";
   return parts.join(", and ");
 }
 
@@ -278,7 +306,7 @@ export function stackPhrase(picks: ReportPickInput[]): string | null {
   }
   const doubled = [...classes.entries()].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   if (doubled) {
-    return `${countWord(doubled[1])} fighters piled into ${classLabel(doubled[0])}, past the one slot that division gets`;
+    return `This squad stacked ${countWord(doubled[1])} fighters into ${classLabel(doubled[0])}, past the one slot that division gets`;
   }
   const names = new Set(picks.map((pick) => nameKey(pick.fighterName)));
   const mirror = picks.find((pick) => pick.bookedOpponent && names.has(nameKey(pick.bookedOpponent)));
@@ -332,11 +360,10 @@ export function buildLeagueReports(args: {
   });
   const leagueAverage = composites.length ? composites.reduce((sum, value) => sum + value, 0) / composites.length : 0;
   const key = gradingKey(args.teams.map((team, index) => ({ membershipId: team.membershipId, composite: composites[index] ?? 0 })));
-  const places = new Map<string, number>();
-  [...args.teams]
-    .map((team, index) => ({ id: team.membershipId, name: team.teamName, composite: composites[index] ?? 0 }))
-    .sort((a, b) => b.composite - a.composite || a.name.localeCompare(b.name))
-    .forEach((team, index) => places.set(team.id, index + 1));
+    const places = new Map<string, number>();
+  composites.forEach((composite, index) => {
+    places.set(args.teams[index].membershipId, competitionPlace(composite, composites));
+  });
   const schedules = new Map<string, number>();
   [...args.teams]
     .map((team) => {
@@ -364,12 +391,14 @@ export function buildLeagueReports(args: {
     const seed = `${args.leagueId}:${team.membershipId}`;
     const slotEase =
       team.draftSlot <= Math.ceil(args.teamCount / 3)
-        ? "with the whole board still on the stool"
+        ? "while the whole board was still sitting on the stool"
         : "after the obvious names had already walked";
     const vars: Record<string, string> = {
       team: team.teamName,
+      teamPossessive: possessive(team.teamName),
       owner: team.ownerName,
       grade,
+      article: gradeArticle(grade),
       slot: ordinal(Math.max(1, team.draftSlot)),
       slotEase,
       place: place === 1 ? "1st" : ordinal(place),
@@ -388,44 +417,40 @@ export function buildLeagueReports(args: {
     const scheduleLine = fill(choose(`${seed}:schedule`, scheduleRank <= 3 ? SCHEDULE_TOUGH : SCHEDULE_SOFT), vars);
     const outlook = fill(choose(`${seed}:outlook`, place === 1 ? OUTLOOK_TOP : OUTLOOK), vars);
     const color = fill(choose(`${seed}:color`, COLOR_LINES), vars);
-    const bye = `${team.teamName} is looking at ${byePhrase(picks)}.`;
+    const bye = `The roster is carrying this: ${byePhrase(picks)}.`;
     const stack = stackPhrase(picks);
-    const stackLine = stack ? `${team.teamName} ${stack}.` : "";
+    const stackLine = stack ? `${stack}.` : "";
     const paragraphOne = [opener, slotLine, scheduleLine, outlook, bye, stackLine, color].filter(Boolean).join(" ");
-    const bestLine = fill(choose(`${seed}:best`, BEST_LINES), vars);
-    const turn = fill(choose(`${seed}:turn`, TURNS), vars);
+    const bestIsValue = Boolean(best && best.pickNumber > best.valueRank);
+    const bestRecap = fill(choose(`${seed}:best`, bestIsValue ? BEST_LINES : LEAST_BAD_LINES), vars);
+    const turn = band === "D" || band === "F" ? "" : fill(choose(`${seed}:turn`, TURNS), vars);
     const worstSpecific = fill(choose(`${seed}:worst`, WORST_LINES), vars);
     const worstVague = worst && littleData(worst) ? fill(choose(`${seed}:vague`, WORST_VAGUE), vars) : "";
     const closer = fill(choose(`${seed}:closer`, CLOSERS[band]), vars);
-    const paragraphTwo = [bestLine, turn, worstSpecific, worstVague, closer].filter(Boolean).join(" ");
+    const paragraphTwo = [bestRecap, turn, worstSpecific, worstVague, closer].filter(Boolean).join(" ");
     const rounds = picks.map((pick) => {
       const round = Math.floor((pick.pickNumber - 1) / Math.max(1, args.teamCount)) + 1;
-      const line = fill(choose(`${seed}:round:${pick.pickNumber}`, ROUND_LINES), {
-        ...vars,
-        fighter: pick.fighterName,
-        pick: String(pick.pickNumber),
-        round: String(round),
-        slot: slotLabel(pick.slot),
-        how: pick.autoPick ? "after the clock expired" : "with time still on the clock",
-      });
+      const flex = pick.slot === "FLEX_1" || pick.slot === "FLEX_2";
       return {
         pickNumber: pick.pickNumber,
         round,
         slot: slotLabel(pick.slot),
         fighterName: pick.fighterName,
         classLabel: classLabel(pick.classKey),
-        line,
+        showClass: flex,
       };
     });
+    const bestBlurb = bestIsValue
+      ? `Taken at pick ${best?.pickNumber}. The value board had this name at ${best?.valueRank}.`
+      : `Least costly miss: pick ${best?.pickNumber}, value rank ${best?.valueRank}.`;
+    const worstBlurb = worst
+      ? `Pick ${worst.pickNumber} against value rank ${worst.valueRank}.`
+      : "The roster never answered the bell.";
     const bestCard = best
-      ? toCard(best, Math.floor((best.pickNumber - 1) / Math.max(1, args.teamCount)) + 1, bestLine)
+      ? toCard(best, Math.floor((best.pickNumber - 1) / Math.max(1, args.teamCount)) + 1, bestBlurb)
       : emptyCard();
     const worstCard = worst
-      ? toCard(
-          worst,
-          Math.floor((worst.pickNumber - 1) / Math.max(1, args.teamCount)) + 1,
-          littleData(worst) ? worstVague : worstSpecific,
-        )
+      ? toCard(worst, Math.floor((worst.pickNumber - 1) / Math.max(1, args.teamCount)) + 1, worstBlurb)
       : emptyCard();
     return {
       version: 2,
@@ -496,10 +521,13 @@ export function statText(value: number | null): string {
 
 export function renderReportText(body: DraftReportBody, gradesUrl?: string | null): string {
   const rounds = body.rounds
-    .map((pick) => `Round ${pick.round}, pick ${pick.pickNumber}, ${pick.classLabel}, ${pick.slot}: ${pick.fighterName} — ${pick.line}`)
+    .map((pick) => {
+      const detail = pick.showClass ? `${pick.classLabel}, ${pick.slot}` : pick.slot;
+      return `Round ${pick.round}, pick ${pick.pickNumber}, ${detail}: ${pick.fighterName}`;
+    })
     .join("\n");
   return [
-    `${body.teamName}'s Draft Report Card`,
+    `${possessive(body.teamName)} Draft Report Card`,
     `${body.ownerName} | Drafted ${body.draftSlotLabel}`,
     `Draft Grade: ${body.grade}`,
     "",
