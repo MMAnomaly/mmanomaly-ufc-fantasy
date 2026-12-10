@@ -6,6 +6,8 @@ import {
   eventCountsForSeason,
   isSeededBaseline,
   placeLabel,
+  latestFightPoints,
+  seasonFightPoints,
   seasonInstant,
   seasonPhase,
   seasonPodium,
@@ -162,5 +164,18 @@ describe("season status and winner", () => {
       ]).map((spot) => `${spot.place}:${spot.row.teamName}`),
       ["1:First", "2:Second"],
     );
+  });
+
+  it("shows zero season points only after a real bout", () => {
+    assert.ok(start && end);
+    const baseline = { points: 12, event: { ...event("2026-01-01", { name: "Seeded baseline" }), fightCount: 0 } };
+    const zeroNight = { points: 0, event: { ...event("2026-10-10", { name: "UFC 310" }), fightCount: 3 } };
+    assert.equal(seasonFightPoints([baseline], start, end), null);
+    assert.equal(seasonFightPoints([], start, end), null);
+    assert.equal(seasonFightPoints([baseline, zeroNight], start, end), 0);
+    assert.equal(seasonFightPoints([zeroNight, { points: 18.5, event: zeroNight.event }], start, end), 18.5);
+    assert.equal(latestFightPoints([baseline]), null);
+    assert.equal(latestFightPoints([baseline, zeroNight]), 0);
+    assert.equal(latestFightPoints([zeroNight, { points: 40, event: { ...event("2026-11-01", { name: "UFC 311" }), fightCount: 2 } }]), 40);
   });
 });

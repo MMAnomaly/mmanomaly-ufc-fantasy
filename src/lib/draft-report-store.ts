@@ -4,15 +4,27 @@ import { prisma } from "./prisma";
 import {
   autoPickContext,
   autoPickScore,
+  knownScheduleUnit,
   rankValue,
   resultFromStatLine,
+  upcomingUnit,
   type PickFighter,
-  type PickScore,
 } from "./autodraft";
-import { buildLeagueReports, parseReportBody, type DraftReportBody } from "./draft-report";
+import {
+  buildLeagueReports,
+  gradeForRegeneration,
+  parseReportBody,
+  type DraftGrade,
+  type DraftReportBody,
+  type ReportPickInput,
+  type ReportTeamInput,
+} from "./draft-report";
 import { cardMessage, deliverReportCards, type DeliveryResult } from "./draft-report-send";
 import { resendConfig, sendMail } from "./mail";
+import { latestFightPoints, seasonFightPoints } from "./season";
 import { ROSTER_SIZE } from "./slots";
+import { tapologyProfileHref } from "./tapology";
+import { losAngelesDateKey, parseNextBout } from "./upcoming-card";
 
 export type ReportCardResult = {
   ok: true;
@@ -33,24 +45,65 @@ function gradesUrl(leagueId: string): string | null {
   return `${origin}/leagues/${leagueId}/grades`;
 }
 
-async function valueScores(fighterIds: string[], now: Date): Promise<Map<string, number>> {
+type ScoreRow = {
+  fighterId: string;
+  points: number;
+  event: {
+    date: Date;
+    name: string;
+    source: string | null;
+    externalId: string | null;
+    _count: { fights: number };
+  };
+};
+
+function divisionRankLabel(rankingJson: string | null): string {
+  const rank = rankValue(rankingJson);
+  if (!Number.isFinite(rank)) return "NR";
+  if (rank <= 0) return "C";
+  return `#${rank}`;
+}
+
+function latestPoints(rows: ScoreRow[]): number | null {
+  return latestFightPoints(rows.map((row) => ({ points: row.points, event: { ...row.event, fightCount: row.event._count.fights } })));
+}
+
+function seasonPoints(rows: ScoreRow[], start: Date | null, end: Date | null): number | null {
+  return seasonFightPoints(
+    rows.map((row) => ({ points: row.points, event: { ...row.event, fightCount: row.event._count.fights } })),
+    start,
+    end,
+  );
+}
+
+async function fighterFacts(
+  now: Date,
+  seasonStart: Date | null,
+  seasonEnd: Date | null,
+): Promise<Map<string, Omit<ReportPickInput, "membershipId" | "teamName" | "pickNumber" | "slot" | "autoPick">>> {
   const fighters = await prisma.fighter.findMany({
     select: {
       id: true,
       name: true,
       slotKey: true,
+      classKey: true,
       active: true,
       rankingJson: true,
       lastFightDate: true,
       lastFightNote: true,
       nextBoutJson: true,
       record: true,
+      tapologyUrl: true,
     },
   });
   const rankById = new Map(fighters.map((fighter) => [fighter.id, fighter.rankingJson]));
   const [scores, lines] = await Promise.all([
     prisma.fantasyScore.findMany({
-      select: { fighterId: true, points: true, event: { select: { date: true } } },
+      select: {
+        fighterId: true,
+        points: true,
+        event: { select: { date: true, name: true, source: true, externalId: true, _count: { select: { fights: true } } } },
+      },
     }),
     prisma.fightStatLine.findMany({
       select: {
@@ -70,10 +123,10 @@ async function valueScores(fighterIds: string[], now: Date): Promise<Map<string,
       },
     }),
   ]);
-  const scoresByFighter = new Map<string, PickScore[]>();
+  const scoresByFighter = new Map<string, ScoreRow[]>();
   for (const score of scores) {
     const list = scoresByFighter.get(score.fighterId) ?? [];
-    list.push({ points: score.points, date: score.event.date });
+    list.push(score);
     scoresByFighter.set(score.fighterId, list);
   }
   const linesByFighter = new Map<string, typeof lines>();
@@ -104,7 +157,7 @@ async function valueScores(fighterIds: string[], now: Date): Promise<Map<string,
       lastFightNote: fighter.lastFightNote,
       nextBoutJson: fighter.nextBoutJson,
       record: fighter.record,
-      fantasyScores: scoresByFighter.get(fighter.id) ?? [],
+      fantasyScores: (scoresByFighter.get(fighter.id) ?? []).map((row) => ({ points: row.points, date: row.event.date })),
       lastFightWon: latest ? latest.isWinner : null,
       lastFightResult: latest
         ? resultFromStatLine({
@@ -119,70 +172,102 @@ async function valueScores(fighterIds: string[], now: Date): Promise<Map<string,
     };
   });
   const context = autoPickContext(pool);
-  const wanted = new Set(fighterIds);
-  const scored = new Map<string, number>();
+  const ranked = [...pool].sort((a, b) => autoPickScore(b, now, context) - autoPickScore(a, now, context) || a.name.localeCompare(b.name));
+  const valueRank = new Map(ranked.map((fighter, index) => [fighter.id, index + 1]));
+  const today = losAngelesDateKey(now);
+  const facts = new Map<string, Omit<ReportPickInput, "membershipId" | "teamName" | "pickNumber" | "slot" | "autoPick">>();
   for (const fighter of pool) {
-    if (!wanted.has(fighter.id)) continue;
-    scored.set(fighter.id, autoPickScore(fighter, now, context));
+    const row = fighters.find((item) => item.id === fighter.id);
+    const bout = parseNextBout(fighter.nextBoutJson);
+    const booked = upcomingUnit(fighter.nextBoutJson, now) === 1;
+    const future = booked && bout?.date && bout.date >= today;
+    const scoreRows = scoresByFighter.get(fighter.id) ?? [];
+    facts.set(fighter.id, {
+      fighterId: fighter.id,
+      fighterName: fighter.name,
+      classKey: row?.classKey ?? "",
+      score: autoPickScore(fighter, now, context),
+      schedule: knownScheduleUnit(fighter.opponentRanks) ?? context.scheduleMedian,
+      valueRank: valueRank.get(fighter.id) ?? ranked.length,
+      divisionRankLabel: divisionRankLabel(fighter.rankingJson ?? null),
+      lastFightPts: latestPoints(scoreRows),
+      seasonPts: seasonPoints(scoreRows, seasonStart, seasonEnd),
+      booked,
+      bookedEvent: future && bout?.event ? bout.event : null,
+      bookedOpponent: booked && bout?.opponent ? bout.opponent : null,
+      profileHref: tapologyProfileHref({ name: fighter.name, tapologyUrl: row?.tapologyUrl }),
+      imageUrl: null,
+    });
   }
-  return scored;
+  return facts;
 }
 
-export async function ensureDraftReportCards(leagueId: string): Promise<{ ok: true; created: number } | ReportCardFailure> {
+async function loadLeagueReports(leagueId: string, gradeOverrides?: Record<string, DraftGrade>) {
   const league = await prisma.league.findUnique({
     where: { id: leagueId },
     include: {
-      memberships: { select: { id: true, teamName: true } },
+      memberships: {
+        select: {
+          id: true,
+          teamName: true,
+          avatarUrl: true,
+          draftPosition: true,
+          user: { select: { displayName: true } },
+        },
+      },
       picks: {
         select: {
           membershipId: true,
           pickNumber: true,
           slot: true,
           autoPick: true,
-          fighter: { select: { id: true, name: true, classKey: true } },
-          membership: { select: { teamName: true } },
+          fighterId: true,
         },
         orderBy: { pickNumber: "asc" },
       },
     },
   });
-  if (!league) return { ok: false, error: "League not found." };
+  if (!league) return { ok: false as const, error: "League not found." };
   const complete = league.status === "IN_SEASON" && league.picks.length === league.memberships.length * ROSTER_SIZE;
-  if (!complete || league.memberships.length === 0) return { ok: false, error: "Draft is not complete." };
-
-  const existing = await prisma.draftReportCard.findMany({
-    where: { leagueId },
-    select: { membershipId: true },
-  });
-  const have = new Set(existing.map((row) => row.membershipId));
-  const missingTeams = league.memberships.filter((team) => !have.has(team.id));
-  if (missingTeams.length === 0) return { ok: true, created: 0 };
-
+  if (!complete || league.memberships.length === 0) return { ok: false as const, error: "Draft is not complete." };
   const now = new Date();
-  const scores = await valueScores(
-    league.picks.map((pick) => pick.fighter.id),
-    now,
-  );
-  const reports = buildLeagueReports({
-    leagueId,
-    teamCount: league.memberships.length,
-    teams: league.memberships.map((team) => ({ membershipId: team.id, teamName: team.teamName })),
-    picks: league.picks.map((pick) => ({
-      membershipId: pick.membershipId,
-      teamName: pick.membership.teamName,
-      pickNumber: pick.pickNumber,
-      slot: pick.slot,
-      fighterName: pick.fighter.name,
-      classKey: pick.fighter.classKey,
-      score: scores.get(pick.fighter.id) ?? 0,
-      autoPick: pick.autoPick,
-    })),
-    scoredAt: now.toISOString(),
-  }).filter((report) => !have.has(report.membershipId));
+  const facts = await fighterFacts(now, league.seasonStart, league.seasonEnd);
+  const teams: ReportTeamInput[] = league.memberships.map((team) => ({
+    membershipId: team.id,
+    teamName: team.teamName,
+    ownerName: team.user.displayName,
+    avatarUrl: team.avatarUrl,
+    draftSlot: team.draftPosition > 0 ? team.draftPosition : 1,
+  }));
+  const picks: ReportPickInput[] = league.picks.flatMap((pick) => {
+    const fact = facts.get(pick.fighterId);
+    const team = teams.find((row) => row.membershipId === pick.membershipId);
+    if (!fact || !team) return [];
+    return [{ ...fact, membershipId: pick.membershipId, teamName: team.teamName, pickNumber: pick.pickNumber, slot: pick.slot, autoPick: pick.autoPick }];
+  });
+  return {
+    ok: true as const,
+    reports: buildLeagueReports({
+      leagueId,
+      leagueName: league.name,
+      teamCount: league.memberships.length,
+      teams,
+      picks,
+      scoredAt: now.toISOString(),
+      gradeOverrides,
+    }),
+  };
+}
 
-  if (reports.length === 0) return { ok: true, created: 0 };
+export async function ensureDraftReportCards(leagueId: string): Promise<{ ok: true; created: number } | ReportCardFailure> {
+  const existing = await prisma.draftReportCard.findMany({ where: { leagueId }, select: { membershipId: true } });
+  const have = new Set(existing.map((row) => row.membershipId));
+  const loaded = await loadLeagueReports(leagueId);
+  if (!loaded.ok) return loaded;
+  const missing = loaded.reports.filter((report) => !have.has(report.membershipId));
+  if (missing.length === 0) return { ok: true, created: 0 };
   const created = await prisma.draftReportCard.createMany({
-    data: reports.map((report) => ({
+    data: missing.map((report) => ({
       leagueId,
       membershipId: report.membershipId,
       grade: report.grade,
@@ -191,6 +276,37 @@ export async function ensureDraftReportCards(leagueId: string): Promise<{ ok: tr
     skipDuplicates: true,
   });
   return { ok: true, created: created.count };
+}
+
+/** Rebuild the prose. Keep each grade when the composites that produced it are unchanged. */
+export async function regenerateDraftReportCards(leagueId: string): Promise<{ ok: true; updated: number } | ReportCardFailure> {
+  const existing = await prisma.draftReportCard.findMany({
+    where: { leagueId },
+    select: { id: true, membershipId: true, grade: true, bodyJson: true },
+  });
+  const preview = await loadLeagueReports(leagueId);
+  if (!preview.ok) return preview;
+  const overrides: Record<string, DraftGrade> = {};
+  for (const report of preview.reports) {
+    const prior = existing.find((row) => row.membershipId === report.membershipId);
+    const stored = prior ? parseReportBody(prior.bodyJson) : null;
+    overrides[report.membershipId] = gradeForRegeneration({
+      storedGrade: stored?.grade ?? prior?.grade ?? null,
+      storedGradingKey: stored?.gradingKey ?? null,
+      freshGrade: report.grade,
+      freshGradingKey: report.gradingKey,
+    });
+  }
+  const rebuilt = await loadLeagueReports(leagueId, overrides);
+  if (!rebuilt.ok) return rebuilt;
+  for (const report of rebuilt.reports) {
+    await prisma.draftReportCard.upsert({
+      where: { leagueId_membershipId: { leagueId, membershipId: report.membershipId } },
+      create: { leagueId, membershipId: report.membershipId, grade: report.grade, bodyJson: JSON.stringify(report) },
+      update: { grade: report.grade, bodyJson: JSON.stringify(report) },
+    });
+  }
+  return { ok: true, updated: rebuilt.reports.length };
 }
 
 export async function emailDraftReportCards(
@@ -244,8 +360,9 @@ export async function publishDraftReportCards(
   leagueId: string,
   options: { resend?: boolean } = {},
 ): Promise<ReportCardResult | ReportCardFailure> {
-  const ensured = await ensureDraftReportCards(leagueId);
-  if (!ensured.ok) return ensured;
+  const prepared = options.resend ? await regenerateDraftReportCards(leagueId) : await ensureDraftReportCards(leagueId);
+  if (!prepared.ok) return prepared;
+  const created = "created" in prepared ? prepared.created : 0;
   const mailed = await emailDraftReportCards(leagueId, options);
   const rows = await prisma.draftReportCard.findMany({
     where: { leagueId },
@@ -254,7 +371,7 @@ export async function publishDraftReportCards(
   });
   return {
     ok: true,
-    created: ensured.created,
+    created,
     sent: mailed.sent,
     skipped: mailed.skipped,
     failed: mailed.failed,

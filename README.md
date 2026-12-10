@@ -168,7 +168,7 @@ curl -X POST "$APP_URL/api/jobs/draft-tick" \
 
 ## Draft grades
 
-When the last pick moves a league to `IN_SEASON`, every team gets a report card. The grade uses that team's total and average auto-pick value, curved against the other teams and against an absolute baseline, on the scale `A+` through `F-`. Two similar teams are not forced into `A+` and `F-`. The card names a steal, a reach, one line per round, a strong class, a weak class, and a commissioner's note. The lines come from templates in `src/lib/draft-report-copy.ts` and are chosen with a stable hash of the league and team, so a re-render does not change the joke. Nothing calls an external model. The joke is about the roster.
+When the last pick moves a league to `IN_SEASON`, every team gets a report card. The grade blends that team's roster value with its rank inside the league, on the scale `A+` through `F-`, so a typical league spreads across the scale. An A-range card is a top-third projection, and an F-range card is a bottom-third projection, because both come from the same score. Two similar teams stay on the same grade. The card is a draft report: owner name, draft slot, a headline, a two-paragraph recap, and best and worst picks. Each paragraph is one written story, not a stack of random sentences. Value rank across the pool is the expected pick. Projected place comes from the same score as the grade, with a labeled projection record such as 12-2. Slot names render as Bantamweight, not the stored slot key. Season points and last-fight points show 0 only after a real bout. The lines come from templates in `src/lib/draft-report-copy.ts` and are chosen with a stable hash of the league and team, skipping a variant another team in that league already used when another one is available. Nothing calls an external model. The joke is about the roster.
 
 Cards are stored on `DraftReportCard` and shown on My Team and Draft grades. After the draft transaction commits, each player is emailed their own card through Resend (`RESEND_API_KEY` and `EMAIL_FROM`). If those are unset, the cards are still stored, `emailedAt` stays null, and the skip is logged. Sending claims a card before the request, so finishing the draft does not email twice. A failed send clears the claim. The commissioner can press **Email report cards** or **Re-send report cards** in Admin. The same work is available for a draft that finished before this shipped:
 
@@ -179,7 +179,7 @@ curl -X POST "$APP_URL/api/admin/report-cards" \
   -d '{"leagueId":"LEAGUE_ID"}'
 ```
 
-Omit `resend` to build missing cards and mail only the ones that have not gone out. `"resend": true` sends the saved cards again. A missing secret is 503. A bad token is 401. A league that is not in season is 409.
+Omit `resend` to build missing cards and mail only the ones that have not gone out. `"resend": true` rewrites the card copy from the current templates and sends again. The grade stays put unless the team composites that produced it have changed. A missing secret is 503. A bad token is 401. A league that is not in season is 409.
 
 ## Scoring
 

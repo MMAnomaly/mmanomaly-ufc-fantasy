@@ -1,5 +1,6 @@
 import { escapeHtml } from "./mail";
-import { renderReportText, type DraftReportBody } from "./draft-report";
+import { possessive, renderReportText, statText, type DraftReportBody, type ReportPickCard } from "./draft-report";
+import { teamInitials } from "./team-profile";
 
 export type OutboundCard = {
   id: string;
@@ -21,36 +22,104 @@ export function reportSubject(body: DraftReportBody): string {
   return `Draft grade ${body.grade}: ${body.teamName}`;
 }
 
-export function renderReportHtml(body: DraftReportBody, gradesUrl?: string | null): string {
-  const rounds = body.rounds
+function portrait(name: string, imageUrl: string | null): string {
+  if (imageUrl) {
+    return `<img src="${escapeHtml(imageUrl)}" width="56" height="56" alt="" style="display:block;border-radius:28px;border:1px solid #2c2c36;">`;
+  }
+  return `<div style="width:56px;height:56px;line-height:56px;border-radius:28px;background:#1b1b22;color:#f5b942;font-weight:bold;text-align:center;border:1px solid #2c2c36;">${escapeHtml(teamInitials(name))}</div>`;
+}
+
+function fighterName(card: ReportPickCard): string {
+  const safe = escapeHtml(card.fighterName);
+  if (!card.profileHref) return `<strong style="color:#f4f1ea;">${safe}</strong>`;
+  return `<a href="${escapeHtml(card.profileHref)}" style="color:#f5b942;font-weight:bold;text-decoration:none;">${safe}</a>`;
+}
+
+function pickCard(title: string, card: ReportPickCard): string {
+  const cells = [
+    ["Division Rank", card.divisionRankLabel],
+    ["Last Fight Pts", statText(card.lastFightPts)],
+    ["Value Rank", String(card.valueRank || "—")],
+    ["Season Pts", statText(card.seasonPts)],
+  ]
     .map(
-      (pick) =>
-        `<tr><td style="padding:8px 0;border-top:1px solid #2c2c36;color:#f5b942;">${pick.round}</td><td style="padding:8px 0;border-top:1px solid #2c2c36;">${escapeHtml(pick.fighterName)}</td><td style="padding:8px 0;border-top:1px solid #2c2c36;color:#9b9ba8;">${escapeHtml(pick.slot)}</td><td style="padding:8px 0;border-top:1px solid #2c2c36;color:#f4f1ea;">${escapeHtml(pick.line)}</td></tr>`,
+      ([label, value]) =>
+        `<td width="25%" align="center" style="padding:8px 4px;"><div style="font-size:22px;font-weight:bold;color:#f4f1ea;">${escapeHtml(value)}</div><div style="font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:#9b9ba8;">${escapeHtml(label)}</div></td>`,
     )
     .join("");
-  const link = gradesUrl
-    ? `<p style="margin:24px 0 0;"><a href="${escapeHtml(gradesUrl)}" style="color:#f5b942;">Open draft grades</a></p>`
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#121217;border:1px solid #2c2c36;margin:0 0 16px;">
+    <tr><td style="padding:16px;">
+      <div style="font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:#f5b942;font-weight:bold;">${escapeHtml(title)}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:12px;"><tr>
+        <td width="64" valign="top">${portrait(card.fighterName, card.imageUrl)}</td>
+        <td valign="top" style="padding-left:12px;">
+          <div style="font-size:18px;">${fighterName(card)}</div>
+          <div style="color:#9b9ba8;font-size:13px;margin-top:4px;">${escapeHtml(card.classLabel)}${card.slot && card.slot !== card.classLabel && card.slot !== "—" ? ` · ${escapeHtml(card.slot)}` : ""} - Round ${card.round}, Pick ${card.pickNumber}${card.divisionRankLabel !== "NR" ? ` · ${escapeHtml(card.divisionRankLabel)}` : ""}</div>
+        </td>
+      </tr></table>
+      <div style="border-top:1px solid #2c2c36;margin:12px 0;position:relative;">
+        <span style="display:inline-block;background:#f5b942;color:#070709;font-size:10px;font-weight:bold;letter-spacing:0.12em;padding:2px 8px;">RANK</span>
+      </div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${cells}</tr></table>
+      <p style="color:#f4f1ea;font-size:14px;line-height:1.45;margin:12px 0 0;">${escapeHtml(card.line)}</p>
+    </td></tr>
+  </table>`;
+}
+
+export function renderReportHtml(body: DraftReportBody, gradesUrl?: string | null): string {
+  const avatar = portrait(body.teamName, body.avatarUrl);
+  const league = body.leagueName?.trim() || "this league";
+  const button = gradesUrl
+    ? `<tr><td align="center" style="padding:8px 24px 16px;"><a href="${escapeHtml(gradesUrl)}" style="display:inline-block;background:#f5b942;color:#070709;font-weight:bold;text-decoration:none;padding:12px 22px;">View full draft grades</a></td></tr>`
     : "";
-  return `<!doctype html><html><body style="margin:0;background:#070709;color:#f4f1ea;font-family:Georgia,serif;">
-  <div style="max-width:640px;margin:0 auto;padding:28px 20px;">
-    <p style="letter-spacing:0.18em;text-transform:uppercase;color:#9b9ba8;font-size:12px;">MMAnomaly draft grade</p>
-    <p style="font-size:42px;line-height:1;margin:8px 0;color:#f5b942;">${escapeHtml(body.grade)}</p>
-    <h1 style="font-size:28px;margin:0 0 8px;">${escapeHtml(body.teamName)}</h1>
-    <p style="font-size:18px;line-height:1.4;">${escapeHtml(body.headline)}</p>
-    <h2 style="font-size:16px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;">Best pick</h2>
-    <p><strong>${escapeHtml(body.bestPick.fighterName)}</strong> · pick ${body.bestPick.pickNumber}<br>${escapeHtml(body.bestPick.line)}</p>
-    <h2 style="font-size:16px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;">Worst pick</h2>
-    <p><strong>${escapeHtml(body.worstPick.fighterName)}</strong> · pick ${body.worstPick.pickNumber}<br>${escapeHtml(body.worstPick.line)}</p>
-    <h2 style="font-size:16px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;">Round by round</h2>
-    <table style="width:100%;border-collapse:collapse;font-size:14px;">${rounds}</table>
-    <h2 style="font-size:16px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;">Strength</h2>
-    <p>${escapeHtml(body.strength.line)}</p>
-    <h2 style="font-size:16px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;">Weakness</h2>
-    <p>${escapeHtml(body.weakness.line)}</p>
-    <h2 style="font-size:16px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;">Commissioner's note</h2>
-    <p>${escapeHtml(body.commissionerNote)}</p>
-    ${link}
-  </div>
+  return `<!doctype html>
+<html><body style="margin:0;padding:0;background:#070709;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#070709;">
+  <tr><td align="center">
+    <table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:640px;max-width:640px;background:#070709;color:#f4f1ea;font-family:Arial,Helvetica,sans-serif;">
+      <tr><td style="padding:24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#121217;border:1px solid #2c2c36;">
+          <tr>
+            <td width="72" valign="top" style="padding:16px 8px 4px 16px;">${avatar}</td>
+            <td valign="top" style="padding:16px 16px 4px 8px;">
+              <div style="font-size:18px;font-weight:bold;line-height:1.25;color:#f4f1ea;">${escapeHtml(possessive(body.teamName))} Draft Report Card</div>
+            </td>
+          </tr>
+          <tr>
+            <td width="72" style="padding:0 8px 16px 16px;"></td>
+            <td style="padding:0 16px 16px 8px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                <td valign="middle" style="color:#9b9ba8;font-size:14px;">${escapeHtml(body.ownerName)} | Drafted ${escapeHtml(body.draftSlotLabel)}</td>
+                <td width="92" align="right" valign="middle">
+                  <table role="presentation" cellpadding="0" cellspacing="0" align="right" style="background:#070709;border:1px solid #f5b942;">
+                    <tr><td align="center" style="padding:8px 12px;">
+                      <div style="font-size:28px;font-weight:bold;color:#f5b942;line-height:1;">${escapeHtml(body.grade)}</div>
+                      <div style="font-size:9px;letter-spacing:0.12em;text-transform:uppercase;color:#9b9ba8;margin-top:3px;">Draft Grade</div>
+                    </td></tr>
+                  </table>
+                </td>
+              </tr></table>
+            </td>
+          </tr>
+        </table>
+      </td></tr>
+      <tr><td style="padding:0 24px 8px;">
+        <div style="font-size:20px;font-weight:bold;line-height:1.35;color:#f4f1ea;">${escapeHtml(body.headline)}</div>
+      </td></tr>
+      <tr><td style="padding:8px 24px;color:#f4f1ea;font-size:15px;line-height:1.55;">${escapeHtml(body.recap[0])}</td></tr>
+      <tr><td style="padding:0 24px 16px;color:#f4f1ea;font-size:15px;line-height:1.55;">${escapeHtml(body.recap[1])}</td></tr>
+      <tr><td style="padding:0 24px;">
+        ${pickCard("Best Draft Pick", body.bestPick)}
+        ${pickCard("Worst Draft Pick", body.worstPick)}
+      </td></tr>
+      ${button}
+      <tr><td align="center" style="padding:0 24px 20px;color:#9b9ba8;font-size:12px;line-height:1.45;">
+        <div style="color:#f4f1ea;font-weight:bold;margin-bottom:4px;">${escapeHtml(league)}</div>
+        You're receiving this because you're in ${escapeHtml(league)}.
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
 </body></html>`;
 }
 

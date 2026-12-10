@@ -76,6 +76,25 @@ export function eventCountsForSeason(
   return day >= losAngelesDateKey(seasonStart) && day <= losAngelesDateKey(seasonEnd);
 }
 
+/** Most recent real bout. A seeded baseline is not a fight, so a baseline-only fighter is null. */
+export function latestFightPoints(rows: { points: number; event: SeasonEvent }[]): number | null {
+  const fought = rows.filter((row) => !isSeededBaseline(row.event));
+  if (fought.length === 0) return null;
+  const latest = [...fought].sort((a, b) => b.event.date.getTime() - a.event.date.getTime())[0];
+  return Math.round(latest.points * 100) / 100;
+}
+
+/** Zero only when a real in-season bout scored zero. A seeded baseline is not a fight. */
+export function seasonFightPoints(
+  rows: { points: number; event: SeasonEvent }[],
+  seasonStart: Date | null | undefined,
+  seasonEnd: Date | null | undefined,
+): number | null {
+  const fought = rows.filter((row) => eventCountsForSeason(row.event, seasonStart, seasonEnd) && !isSeededBaseline(row.event));
+  if (fought.length === 0) return null;
+  return Math.round(fought.reduce((sum, row) => sum + row.points, 0) * 100) / 100;
+}
+
 export function formatSeasonDate(isoDate: string): string {
   const instant = seasonInstant(isoDate);
   if (!instant) return isoDate;

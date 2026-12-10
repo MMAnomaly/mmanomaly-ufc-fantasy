@@ -50,7 +50,7 @@ export default async function RosterPage({
 
   return (
     <div className="space-y-6">
-      {reportBody ? <DraftReportCard body={reportBody} /> : null}
+      {reportBody ? <DraftReportCard body={reportBody} leagueId={leagueId} /> : null}
       <div className="rounded-md border border-line bg-panel p-5">
       <div className="mb-4 flex items-end justify-between gap-3">
         <div className="flex items-center gap-3">
