@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { HEADLINES, PARAGRAPH_1, PARAGRAPH_2_REACH, PARAGRAPH_2_VALUE, type StoryParagraph } from "./draft-report-copy";
+import { FACT_KINDS, PHRASES, allFactTemplates } from "./draft-report-copy";
 import {
   buildLeagueReports,
   capitalizeSentences,
@@ -10,6 +10,7 @@ import {
   possessive,
   projectedRecord,
   renderReportText,
+  selectRosterFacts,
   teamComposite,
   type ReportPickInput,
   type ReportTeamInput,
@@ -128,7 +129,10 @@ describe("draft grade copy", () => {
     assert.match(card.recap[1], /Early Reach/);
     assert.match(card.recap[1], /40/);
     assert.match(card.recap[0], /Main Event Inc/);
+    assert.match(card.recap[0], /Late Steal/);
+    assert.match(card.recap[0], /waiting/);
     assert.match(card.recap[0], /projection|forecast/i);
+    assert.match(card.headline, /Late Steal/);
     assert.doesNotMatch(card.recap.join(" "), /vacation|bye|stool/i);
     assert.equal(card.recap[1].includes(card.bestPick.line), false);
     assert.equal(card.recap[1].includes(card.worstPick.line), false);
@@ -138,7 +142,7 @@ describe("draft grade copy", () => {
     assert.match(card.bestPick.line, /still available at pick 26/);
     assert.doesNotMatch(card.recap.join(" "), /\. [a-z]/);
     const sentences = [...card.recap[0].matchAll(/[^.!?]+[.!?]+/g), ...card.recap[1].matchAll(/[^.!?]+[.!?]+/g)];
-    assert.ok(sentences.length >= 6, card.recap.join(" "));
+    assert.ok(sentences.length >= 5, card.recap.join(" "));
     assert.equal(card.headline.includes("{"), false);
     assert.equal(renderReportText(card).includes("{"), false);
     assert.equal(renderReportText(card).includes("Draft Results"), false);
@@ -169,13 +173,24 @@ describe("draft grade copy", () => {
     assert.equal(capitalizeSentences("this squad waited."), "This squad waited.");
   });
 
-  it("has a deep template pool and the Yahoo grade-band voice", () => {
+  it("has a fact template for every grade band", () => {
     for (const band of ["A", "B", "C", "D", "F"] as const) {
-      assert.ok(HEADLINES[band].length >= 8);
-      assert.ok(PARAGRAPH_1[band].length >= 8);
-      assert.ok(PARAGRAPH_2_VALUE[band].length >= 8);
-      assert.ok(PARAGRAPH_2_REACH[band].length >= 8);
+      for (const kind of FACT_KINDS) {
+        assert.ok(PHRASES[band].headline[kind].length >= 3);
+        assert.ok(PHRASES[band].thesis[kind].length >= 3);
+        assert.ok(PHRASES[band].support[kind].length >= 3);
+      }
+      assert.ok(PHRASES[band].headline.champions.every((line) => /crown|royalty/i.test(line)) || band !== "A");
+      if (band === "A") assert.ok(Object.values(PHRASES.A.headline).every((lines) => lines.every((line) => /crown|royalty/i.test(line))));
+      if (band === "F") assert.ok(Object.values(PHRASES.F.headline).every((lines) => lines.every((line) => /dive|disaster/i.test(line))));
     }
+    const ranked = selectRosterFacts([
+      pick({ membershipId: "team-a", pickNumber: 26, score: 0.82, valueRank: 4, fighterName: "Late Steal", divisionRankLabel: "C", classKey: "mens_bantamweight" }),
+      pick({ membershipId: "team-a", pickNumber: 2, score: 0.2, valueRank: 40, fighterName: "Early Reach", classKey: "mens_bantamweight" }),
+    ]);
+    assert.equal(ranked[0]?.kind, "champions");
+    assert.ok(ranked.some((fact) => fact.kind === "unbooked"));
+    assert.equal(ranked.some((fact) => fact.vars.fighter === "Early Reach" && fact.kind === "biggest"), false);
     const rich = buildLeagueReports({
       leagueId: "tone",
       teamCount: 2,
@@ -194,8 +209,9 @@ describe("draft grade copy", () => {
     assert.ok(top && bottom);
     assert.match(top.headline, /crown|royalty/i);
     assert.match(bottom.headline, /dive|disaster/i);
-    assert.match(bottom.recap[0], /Well, well, well, if it isn't Canvas Club/);
+    assert.match(bottom.recap[0], /Canvas Club/);
     assert.match(top.recap[0], /1st/);
+    assert.match(top.recap.join(" "), /Fighter 1/);
     assert.equal(top.projectedRecord, "12-2");
     assert.match(bottom.recap.join(" "), /an F/);
     assert.match(top.recap.join(" "), /an A/);
@@ -239,61 +255,109 @@ describe("draft grade copy", () => {
     assert.match(html, /Walkout Wonders&#39;|Walkout Wonders'/);
   });
 
-  it("renders every template as a complete sentence", () => {
-    const fill = (template: string, vars: Record<string, string>) =>
-      capitalizeSentences(template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`));
-    const base = {
+  it("renders every fact template with no blank slots", () => {
+    const sample: Record<string, string> = {
       team: "Walkout Wonders",
       owner: "Andrew",
-      slot: "7th",
-      projectedFinish: "2nd",
-      record: "10-4",
+      grade: "A+",
+      article: "an",
+      slot: "1st",
+      projectedFinish: "1st",
+      record: "12-2",
       bestPick: "Ace Crown",
       bestPickNo: "26",
       bestValueRank: "4",
       worstPick: "Early Reach",
       worstPickNo: "2",
       worstValueRank: "40",
-      unbookedCount: "two fighters",
-      stackedDivision: "Bantamweight",
+      names: "Tom Aspinall",
+      beltClause: "Tom Aspinall holds a belt",
+      topClause: "Ilia Topuria is ranked in the top five",
+      class: "Heavyweight",
+      fighter: "Alex Pereira",
+      event: "UFC 324",
+      valueRank: "3",
+      unbookedCount: "one fighter",
+      majority: "men",
+      majorityLabel: "men's",
+      majorityCount: "11",
+      rosterCount: "13",
     };
     const problems: string[] = [];
-    const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
-    for (const band of ["A", "B", "C", "D", "F"] as const) {
-      for (const headline of HEADLINES[band]) {
-        for (const sample of [
-          { ...base, grade: "A+", article: "an" },
-          { ...base, grade: "F-", article: "an" },
-          { ...base, grade: "B+", article: "a" },
-        ]) {
-          const rendered = fill(headline, sample);
-          if (rendered.includes("{")) problems.push(`blank headline ${band}: ${rendered}`);
-          if (!/^[A-Z]/.test(rendered)) problems.push(`start headline ${band}: ${rendered}`);
-          if (/\ba [AF]/i.test(rendered) || /\ban [BCD]/i.test(rendered)) problems.push(`article headline ${band}: ${rendered}`);
-        }
-      }
-      const stories: StoryParagraph[] = [...PARAGRAPH_1[band], ...PARAGRAPH_2_VALUE[band], ...PARAGRAPH_2_REACH[band]];
-      for (const story of stories) {
-        const grade = band === "A" ? "A+" : band === "F" ? "F-" : band === "B" ? "B+" : band === "C" ? "C" : "D";
-        const sample = { ...base, grade, article: band === "A" || band === "F" ? "an" : "a" };
-        const rendered = fill(story.text, sample);
-        if (rendered.includes("{")) problems.push(`blank ${story.id}: ${rendered}`);
-        if (/\b(bye|vacation|stool)\b/i.test(rendered) || /canvas is honest|has not signed/i.test(rendered)) problems.push(`banned ${story.id}: ${rendered}`);
-        if (story.id.includes("reach") && /steal|larceny/i.test(rendered)) problems.push(`steal ${story.id}: ${rendered}`);
-        if ((band === "D" || band === "F") && /but who needs/i.test(rendered)) problems.push(`turn ${story.id}: ${rendered}`);
-        const sentences = sentencesOf(rendered);
-        if (sentences.length < 3 || sentences.length > 5) problems.push(`count ${sentences.length} ${story.id}: ${rendered}`);
-        for (const sentence of sentences) {
-          if (!/^[A-Z0-9]/.test(sentence)) problems.push(`start ${story.id}: ${sentence}`);
-        }
-        if (story.text.includes("{grade}") && band === "A" && !/an A\+/i.test(rendered)) problems.push(`an ${story.id}`);
-        if (story.text.includes("{grade}") && band === "B" && !/a B\+/i.test(rendered)) problems.push(`a ${story.id}`);
-        if (story.text.includes("{grade}") && band === "F" && !/an F-/i.test(rendered)) problems.push(`an F ${story.id}`);
-      }
+    for (const row of allFactTemplates()) {
+      const grade = row.id.startsWith("F") ? "F-" : row.id.startsWith("B") ? "B+" : row.id.startsWith("C") ? "C" : row.id.startsWith("D") ? "D" : "A+";
+      const article = grade.startsWith("A") || grade.startsWith("F") ? "an" : "a";
+      const filled = capitalizeSentences(
+        row.text.replace(/\{(\w+)\}/g, (_, key: string) => (key === "grade" ? grade : key === "article" ? article : sample[key] ?? `{${key}}`)),
+      );
+      if (filled.includes("{")) problems.push(`blank ${row.id}: ${filled}`);
+      if (!/^[A-Z]/.test(filled)) problems.push(`start ${row.id}: ${filled}`);
+      if (!row.id.includes("headline") && !/[.!?]$/.test(filled)) problems.push(`end ${row.id}: ${filled}`);
+      if (/\b(bye|vacation|stool)\b/i.test(filled)) problems.push(`banned ${row.id}: ${filled}`);
+      if (/reach/i.test(row.id) && /steal|larceny/i.test(filled)) problems.push(`steal ${row.id}: ${filled}`);
+      if (row.text.includes("{grade}") && grade.startsWith("A") && !/an A/i.test(filled)) problems.push(`an ${row.id}: ${filled}`);
+      if (row.text.includes("{grade}") && grade.startsWith("F") && !/an F/i.test(filled)) problems.push(`an F ${row.id}: ${filled}`);
+      if (row.text.includes("{article}") && grade.startsWith("B") && /\ban B/i.test(filled)) problems.push(`article ${row.id}: ${filled}`);
     }
     assert.deepEqual(problems, []);
   });
+
+  it("keeps full sentences unique across an eight-team league", () => {
+    const classes = ["mens_heavyweight", "mens_lightweight", "mens_welterweight", "mens_bantamweight", "womens_flyweight", "womens_strawweight", "mens_featherweight", "mens_middleweight"];
+    const names = ["Walkout Wonders", "Cage Rage", "Title Shot", "Prelims", "Octagon Rent", "Decision Machines", "Stool Sitters", "Canvas Club"];
+    const leagueTeams = names.map((teamName, index) => team({ membershipId: `m${index}`, teamName, draftSlot: index + 1, ownerName: `Owner ${index}` }));
+    const leaguePicks = names.flatMap((_, index) => {
+      const champ = index === 0;
+      const booked = index === 2 || index === 5;
+      return [
+        pick({
+          membershipId: `m${index}`,
+          pickNumber: index + 1,
+          score: 0.95 - index * 0.1,
+          valueRank: champ ? 2 : 20 + index,
+          fighterName: `Star ${index}`,
+          classKey: classes[index],
+          divisionRankLabel: champ ? "C" : index === 1 ? "#3" : "NR",
+          booked,
+          bookedEvent: booked ? `UFC ${300 + index}` : null,
+        }),
+        pick({
+          membershipId: `m${index}`,
+          pickNumber: index + 20,
+          score: 0.4 - index * 0.04,
+          valueRank: 40 + index,
+          fighterName: `Filler ${index}`,
+          classKey: classes[index],
+          booked: false,
+        }),
+      ];
+    });
+    const cards = buildLeagueReports({
+      leagueId: "eight",
+      leagueName: "Fight Week",
+      teamCount: 8,
+      teams: leagueTeams,
+      picks: leaguePicks,
+      scoredAt: "2026-12-09T12:00:00.000Z",
+    });
+    const seen = new Map<string, string>();
+    for (const card of cards) {
+      const sentences = `${card.recap[0]} ${card.recap[1]}`.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
+      for (const sentence of sentences) {
+        const prior = seen.get(sentence);
+        assert.equal(prior, undefined, `${card.teamName} repeated ${prior}: ${sentence}`);
+        seen.set(sentence, card.teamName);
+      }
+      assert.equal(sentenceIncludesBlank(card.recap.join(" ")), false);
+    }
+    assert.ok(cards.some((card) => card.grade.startsWith("F")));
+    assert.ok(new Set(cards.map((card) => card.grade[0])).size >= 3);
+  });
 });
+
+function sentenceIncludesBlank(text: string): boolean {
+  return text.includes("{");
+}
 
 describe("draft grade email", () => {
   function card(id: string, emailedAt: Date | null): OutboundCard {

@@ -1,11 +1,4 @@
-import {
-  HEADLINES,
-  PARAGRAPH_1,
-  PARAGRAPH_2_REACH,
-  PARAGRAPH_2_VALUE,
-  storiesFor,
-  type StoryParagraph,
-} from "./draft-report-copy";
+import { PHRASES, type FactKind } from "./draft-report-copy";
 import { CLASS_LABELS, ROSTER_SIZE, rosterSlotLabel, type ClassKey } from "./slots";
 
 export const DRAFT_GRADES = [
@@ -306,17 +299,139 @@ function countNoun(count: number, singular: string): string {
   return count === 1 ? `${word} ${singular}` : `${word} ${singular}s`;
 }
 
-function takeStory(seed: string, templates: readonly StoryParagraph[], used: Set<string>): StoryParagraph {
-  const pool = templates.length > 0 ? templates : [{ id: "fallback", text: "{team} drafted a card and got {article} {grade}." }];
-  const start = stableIndex(seed, pool.length);
-  for (let offset = 0; offset < pool.length; offset += 1) {
-    const candidate = pool[(start + offset) % pool.length];
-    if (!used.has(candidate.id)) {
-      used.add(candidate.id);
-      return candidate;
+export type RosterFact = {
+  kind: FactKind;
+  score: number;
+  vars: Record<string, string>;
+};
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+function divisionRankNumber(label: string): number | null {
+  if (label.trim() === "C") return 0;
+  const match = /^#(\d+)$/.exec(label.trim());
+  return match ? Number(match[1]) : null;
+}
+
+function byBoardOrder(a: ReportPickInput, b: ReportPickInput): number {
+  return a.valueRank - b.valueRank || a.fighterName.localeCompare(b.fighterName);
+}
+
+/** The two roster facts worth saying, highest interestingness first. */
+export function selectRosterFacts(picks: ReportPickInput[]): RosterFact[] {
+  if (picks.length === 0) return [];
+  const facts: RosterFact[] = [];
+  const champions = picks.filter((pick) => pick.divisionRankLabel.trim() === "C").sort(byBoardOrder).slice(0, 3);
+  const championNames = new Set(champions.map((pick) => pick.fighterName));
+  if (champions.length > 0) {
+    const names = champions.map((pick) => pick.fighterName);
+    facts.push({
+      kind: "champions",
+      score: 100 + champions.length * 5,
+      vars: {
+        names: joinNames(names),
+        beltClause: names.length === 1 ? `${names[0]} holds a belt` : `${joinNames(names)} hold belts`,
+      },
+    });
+  }
+  const top5 = picks
+    .filter((pick) => {
+      const rank = divisionRankNumber(pick.divisionRankLabel);
+      return rank !== null && rank >= 1 && rank <= 5 && !championNames.has(pick.fighterName);
+    })
+    .sort(byBoardOrder)
+    .slice(0, 3);
+  if (top5.length > 0) {
+    const names = top5.map((pick) => pick.fighterName);
+    facts.push({
+      kind: "top5",
+      score: 80 + top5.length * 4,
+      vars: {
+        names: joinNames(names),
+        topClause: names.length === 1 ? `${names[0]} is ranked in the top five` : `${joinNames(names)} are ranked in the top five`,
+      },
+    });
+  }
+  const byClass = new Map<string, { total: number; count: number }>();
+  for (const pick of picks) {
+    if (!pick.classKey) continue;
+    const row = byClass.get(pick.classKey) ?? { total: 0, count: 0 };
+    row.total += pick.score;
+    row.count += 1;
+    byClass.set(pick.classKey, row);
+  }
+  const strongest = [...byClass.entries()].sort(
+    (a, b) => b[1].total - a[1].total || b[1].count - a[1].count || classLabel(a[0]).localeCompare(classLabel(b[0])),
+  )[0];
+  if (strongest) facts.push({ kind: "strongClass", score: 36, vars: { class: classLabel(strongest[0]) } });
+  const booked = picks.filter((pick) => pick.booked && pick.bookedEvent?.trim()).sort(byBoardOrder);
+  const notable = booked[0];
+  if (notable?.bookedEvent) {
+    const rank = divisionRankNumber(notable.divisionRankLabel);
+    const hot = notable.valueRank <= 25 || notable.divisionRankLabel.trim() === "C" || (rank !== null && rank <= 5);
+    facts.push({
+      kind: "booked",
+      score: hot ? 88 : 62,
+      vars: { fighter: notable.fighterName, event: notable.bookedEvent.trim() },
+    });
+  }
+  const unbooked = picks.filter((pick) => !pick.booked).length;
+  if (unbooked > 0) {
+    const many = unbooked >= Math.max(2, Math.ceil(picks.length / 2));
+    let score = many ? 74 : unbooked >= 2 ? 48 : 24;
+    if (notable) score -= 18;
+    if (score > 0) facts.push({ kind: "unbooked", score, vars: { unbookedCount: countNoun(unbooked, "fighter") } });
+  }
+  const biggest = [...picks].sort(byBoardOrder)[0];
+  const alreadyNamed =
+    biggest !== undefined &&
+    (championNames.has(biggest.fighterName) ||
+      top5.some((pick) => pick.fighterName === biggest.fighterName) ||
+      notable?.fighterName === biggest.fighterName);
+  if (biggest && !alreadyNamed) {
+    facts.push({
+      kind: "biggest",
+      score: biggest.valueRank <= 15 ? 76 : 28,
+      vars: { fighter: biggest.fighterName, valueRank: String(biggest.valueRank) },
+    });
+  }
+  if (picks.length >= 4) {
+    const women = picks.filter((pick) => pick.classKey.startsWith("womens_")).length;
+    const men = picks.length - women;
+    const majorityCount = Math.max(men, women);
+    if (majorityCount / picks.length >= 0.75) {
+      const menLead = men >= women;
+      facts.push({
+        kind: "split",
+        score: 64,
+        vars: {
+          majority: menLead ? "men" : "women",
+          majorityLabel: menLead ? "men's" : "women's",
+          majorityCount: String(majorityCount),
+          rosterCount: String(picks.length),
+        },
+      });
     }
   }
-  return pool[start];
+  return facts.sort((a, b) => b.score - a.score || a.kind.localeCompare(b.kind)).slice(0, 2);
+}
+
+function takeLine(seed: string, pool: string, lines: readonly string[], used: Set<string>): string {
+  if (lines.length === 0) return "";
+  const start = stableIndex(seed, lines.length);
+  for (let offset = 0; offset < lines.length; offset += 1) {
+    const line = lines[(start + offset) % lines.length];
+    const key = `${pool}|${line}`;
+    if (!used.has(key)) {
+      used.add(key);
+      return line;
+    }
+  }
+  return lines[start];
 }
 
 function toCard(pick: ReportPickInput, round: number, line: string): ReportPickCard {
@@ -374,9 +489,7 @@ export function buildLeagueReports(args: {
     .sort((a, b) => b.schedule - a.schedule || a.id.localeCompare(b.id))
     .forEach((team, index) => schedules.set(team.id, index + 1));
 
-  const usedHeadlines = new Set<string>();
-  const usedFirst = new Set<string>();
-  const usedSecond = new Set<string>();
+  const usedLines = new Set<string>();
   const copyByTeam = new Map<string, { headline: string; recap: [string, string] }>();
   for (const team of [...args.teams].sort((a, b) => a.membershipId.localeCompare(b.membershipId))) {
     const index = args.teams.findIndex((row) => row.membershipId === team.membershipId);
@@ -390,16 +503,14 @@ export function buildLeagueReports(args: {
     );
     const best = ranked[0];
     const worst = ranked[ranked.length - 1] ?? best;
-    const unbooked = picks.filter((pick) => !pick.booked).length;
-    const classes = new Map<string, number>();
-    for (const pick of picks) {
-      if (!pick.classKey) continue;
-      classes.set(pick.classKey, (classes.get(pick.classKey) ?? 0) + 1);
-    }
-    const doubled = [...classes.entries()].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
     const bestIsValue = Boolean(best && best.pickNumber > best.valueRank);
+    const samePick = Boolean(best && worst && best.pickNumber === worst.pickNumber);
+    const facts = selectRosterFacts(picks);
+    const lead = facts[0];
+    const support = facts[1];
+    const phrases = PHRASES[band];
     const seed = `${args.leagueId}:${team.membershipId}`;
-    const vars: Record<string, string> = {
+    const common: Record<string, string> = {
       team: team.teamName,
       owner: team.ownerName,
       grade,
@@ -413,16 +524,31 @@ export function buildLeagueReports(args: {
       worstPick: worst?.fighterName ?? "Nobody",
       worstPickNo: String(worst?.pickNumber ?? 0),
       worstValueRank: String(worst?.valueRank ?? 0),
-      unbookedCount: countNoun(unbooked, "fighter"),
-      stackedDivision: doubled ? classLabel(doubled[0]) : "",
     };
-    const headline = takeStory(`${seed}:headline`, HEADLINES[band].map((text, offset) => ({ id: `${band}-h-${offset}`, text })), usedHeadlines);
-    const first = takeStory(`${seed}:p1`, storiesFor(PARAGRAPH_1[band], { unbooked: unbooked > 0, stacked: Boolean(doubled) }), usedFirst);
-    const secondPool = bestIsValue ? PARAGRAPH_2_VALUE[band] : PARAGRAPH_2_REACH[band];
-    const second = takeStory(`${seed}:p2`, storiesFor(secondPool, { unbooked: false, stacked: false }), usedSecond);
+    const leadKind = lead?.kind ?? "strongClass";
+    const thesis = takeLine(seed, `${band}:thesis:${leadKind}`, phrases.thesis[leadKind], usedLines);
+    const supportLine = support ? takeLine(seed, `${band}:support:${support.kind}`, phrases.support[support.kind], usedLines) : "";
+    const projection = takeLine(seed, `${band}:projection`, phrases.projection, usedLines);
+    const headlineLine = takeLine(seed, `${band}:headline:${leadKind}`, phrases.headline[leadKind], usedLines);
+    const bestLine = takeLine(
+      seed,
+      `${band}:${samePick ? "one" : "best"}:${bestIsValue ? "value" : "reach"}`,
+      samePick ? (bestIsValue ? phrases.oneValue : phrases.oneReach) : bestIsValue ? phrases.bestValue : phrases.bestReach,
+      usedLines,
+    );
+    const worstLine = samePick ? "" : takeLine(seed, `${band}:worst`, phrases.worst, usedLines);
+    const tieLine = samePick ? "" : takeLine(seed, `${band}:tie:${bestIsValue ? "value" : "reach"}`, bestIsValue ? phrases.tieValue : phrases.tieReach, usedLines);
+    const paragraphOne = [thesis, supportLine, projection]
+      .filter(Boolean)
+      .map((line) => capitalizeSentences(fill(line, { ...common, ...lead?.vars, ...(line === supportLine ? support?.vars : {}) })))
+      .join(" ");
+    const paragraphTwo = [bestLine, worstLine, tieLine]
+      .filter(Boolean)
+      .map((line) => capitalizeSentences(fill(line, common)))
+      .join(" ");
     copyByTeam.set(team.membershipId, {
-      headline: capitalizeSentences(fill(headline.text, vars)),
-      recap: [capitalizeSentences(fill(first.text, vars)), capitalizeSentences(fill(second.text, vars))],
+      headline: capitalizeSentences(fill(headlineLine, { ...common, ...lead?.vars })),
+      recap: [paragraphOne, paragraphTwo],
     });
   }
 

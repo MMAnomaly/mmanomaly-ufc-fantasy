@@ -113,9 +113,11 @@ const high = ranked.find((report) => report.grade.startsWith("A")) ?? ranked[0];
 const low = [...ranked].reverse().find((report) => report.grade.startsWith("F")) ?? ranked[ranked.length - 1];
 writeFileSync("/tmp/card-a.html", renderReportHtml(high, "https://example.com/leagues/sample/grades"));
 writeFileSync("/tmp/card-f.html", renderReportHtml(low, "https://example.com/leagues/sample/grades"));
+const mid = ranked.filter((report) => report.grade.startsWith("C") || report.grade.startsWith("D"));
 writeFileSync(
   "/tmp/card-copy.txt",
-  [high, low]
+  [high, low, mid[0], mid[Math.min(2, mid.length - 1)]]
+    .filter((report): report is NonNullable<typeof report> => Boolean(report))
     .map((report) => `${report.teamName} (${report.grade}, ${report.projectedPlace} of 8, ${report.projectedRecord})\n${report.headline}\n\n${report.recap[0]}\n\n${report.recap[1]}\n`)
     .join("\n"),
 );
