@@ -43,7 +43,7 @@ export default async function DraftGradesPage({
           )}
         </div>
       ) : (
-        reports.map((body) => <DraftReportCard body={body} key={body.membershipId} />)
+        reports.map((body) => <DraftReportCard body={body} key={body.membershipId} leagueId={leagueId} />)
       )}
     </div>
   );
